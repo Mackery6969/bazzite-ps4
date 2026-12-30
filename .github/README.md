@@ -11,8 +11,8 @@ Bazzite's automatic updates.
 > to keep.
 
 > [!IMPORTANT]
-> **AI-generated content.** Much of the PS4 code and documentation here,
-> including this README, was written by an AI. See [AI disclosure](#ai-disclosure).
+> **AI-generated content.** The PS4 code and documentation here, including this
+> README, were made with AI. See [AI disclosure](#ai-disclosure).
 
 This is an unofficial community project. It is not made or supported by
 Bazzite, Universal Blue, Valve or Sony, so please don't report PS4 problems to
@@ -35,6 +35,7 @@ confirmed from a normal install yet.
 | Wi-Fi | Works |
 | DualShock 4 over Bluetooth | Works |
 | GameSir Cyclone Pro over Bluetooth | Works, but had to be connected by hand the first time |
+| Home button on the GameSir, Windows key on a keyboard | Open the Steam menu |
 | USB controllers and keyboards | Work; the keyboard took a few minutes to respond the first time |
 | Updates | An update installed from the command line works; the Game Mode update button and daily automatic updates are not confirmed yet |
 | Restarting | Goes back to the PS4's own system, so Linux has to be started again from there |
@@ -68,12 +69,14 @@ explains how to use it.
 This project uses generative AI heavily, and we want you to know that before
 you run it on your console.
 
-- **What the AI wrote:** since 29 December 2026, the PS4 fixes, scripts, the
-  test app and the documentation have been written mostly by
-  [Claude](https://claude.com/claude-code), an AI made by Anthropic. This
-  includes our change to the Mesa graphics driver that stops games from
-  freezing the PS4's GPU. Commits written with Claude have a
-  `Co-Authored-By: Claude` line.
+- **What was made with AI:** all of this project's own PS4 work, from the first
+  commits in October 2026 on. That covers the fixes, scripts, test app and
+  documentation, and our change to the Mesa graphics driver that stops games
+  from freezing the PS4's GPU.
+- **Which commits say so:** since 29 December 2026 the work has been written
+  mostly by [Claude](https://claude.com/claude-code), an AI made by Anthropic,
+  and those commits have a `Co-Authored-By: Claude` line. The October 2026
+  commits were made with AI too, but aren't labelled.
 - **What a person does:** [Mackery](https://github.com/Mackery6969) decides
   what gets built, tries it on their own PS4 and merges the changes.
 - **What that means for you:** AI-written code can be wrong in ways that are
