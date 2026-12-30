@@ -126,6 +126,11 @@ Every boot copies it into the installed Bazzite. `SSH_KEY` turns on SSH for
 user `bazzite`, with key logins only. The file holds your WiFi password, so
 keep it out of this repo.
 
+To give Bazzite less space after all, upload `bazzite-shrink.conf` with a line
+such as `SIZE=500` to the same folder before Bazzite's first boot. The initramfs
+cuts `linux.img` down once and renames the file. After the first boot has grown
+the filesystem it refuses.
+
 Manual alternative: from the initramfs rescue shell run `install-bazzite.sh`,
 which asks for the size and an `erase` confirmation.
 
