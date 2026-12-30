@@ -110,7 +110,7 @@ sync
 mv -f "${NEW}" "${IMAGE}"
 
 einfo "--INSTALL COMPLETE--"
-einfo "Booting Bazzite. First boot grows the filesystem, then Bazzite's setup reboots once."
+einfo "Booting Bazzite. First boot grows the filesystem and can take a few minutes."
 [ -n "${BAZZITE_AUTO}" ] && exit 0
 find-install.sh
 resume-boot

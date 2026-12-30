@@ -1,0 +1,25 @@
+#!/usr/bin/bash
+# Installed as /usr/bin/gamescope-session-plus, which every Game Mode session
+# entry runs. The original is kept next to this file.
+#
+# gamescope needs atomic modesetting, which PS4 kernels do not offer by default.
+# Without it gamescope exits at once and SDDM's autologin restarts it forever
+# behind a black screen. KWin still supports legacy modesetting, so start Plasma
+# in that case. Kernels that do offer it get the normal Game Mode.
+
+GAMESCOPE_SESSION=/usr/libexec/bazzite-ps4/gamescope-session-plus
+PLASMA_SESSION=/usr/share/wayland-sessions/plasma.desktop
+
+if /usr/libexec/bazzite-ps4/has-atomic-kms; then
+    exec "${GAMESCOPE_SESSION}" "$@"
+fi
+
+echo "bazzite-ps4: this kernel cannot run gamescope; starting Plasma instead" >&2
+
+# SDDM set these for the gamescope session
+export XDG_CURRENT_DESKTOP=KDE
+export XDG_SESSION_DESKTOP=KDE
+export DESKTOP_SESSION=plasma
+
+read -r -a plasma < <(sed -n 's/^Exec=//p' "${PLASMA_SESSION}")
+exec "${plasma[@]}"
