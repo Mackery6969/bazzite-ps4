@@ -1,0 +1,65 @@
+# Sourced by initramfs-ps4's init (never `exit` here).
+#
+# Remote access without a keyboard: when /user/system/boot/bazzite-network.conf
+# exists on the PS4's storage (uploaded over FTP), write its WiFi details and
+# SSH key into the installed Bazzite. Runs on every boot, so it also covers
+# reinstalls and updates.
+#
+#   WIFI_NAME=My network
+#   WIFI_PASSWORD=secret
+#   SSH_KEY=ssh-ed25519 AAAA...
+#
+# Each line is optional. SSH_KEY turns on the SSH server for user bazzite, with
+# key logins only: the default password is public.
+
+bazzite_conf=/ps4hdd/system/boot/bazzite-network.conf
+
+# Value of a setting, without the line ending Windows editors add
+bazzite_get() {
+    tr -d '\r' < "${bazzite_conf}" | sed -n "s/^$1=//p" | head -n 1
+}
+
+if [ -r "${bazzite_conf}" ]; then
+    # NetworkManager reads values with GKeyFile, where \ starts an escape
+    bazzite_wifi="$(bazzite_get WIFI_NAME | sed 's/\\/\\\\/g')"
+    bazzite_pass="$(bazzite_get WIFI_PASSWORD | sed 's/\\/\\\\/g')"
+    bazzite_key="$(bazzite_get SSH_KEY)"
+
+    for bazzite_etc in /newroot/ostree/deploy/*/deploy/*/etc; do
+        [ -d "${bazzite_etc}" ] || continue
+
+        if [ -n "${bazzite_wifi}" ] && [ -n "${bazzite_pass}" ]; then
+            einfo "Setting up WiFi from bazzite-network.conf ..."
+            bazzite_dir="${bazzite_etc}/NetworkManager/system-connections"
+            mkdir -p "${bazzite_dir}"
+            chmod 700 "${bazzite_dir}"
+            (
+                umask 077
+                printf '%s\n' '[connection]' 'id=ps4-wifi' 'type=wifi' 'autoconnect=true' '' \
+                    '[wifi]' 'mode=infrastructure' "ssid=${bazzite_wifi}" '' \
+                    '[wifi-security]' 'key-mgmt=wpa-psk' "psk=${bazzite_pass}" '' \
+                    '[ipv4]' 'method=auto' '' '[ipv6]' 'method=auto' \
+                    > "${bazzite_dir}/ps4-wifi.nmconnection"
+            )
+            chmod 600 "${bazzite_dir}/ps4-wifi.nmconnection"
+        fi
+
+        if [ -n "${bazzite_key}" ]; then
+            einfo "Turning on SSH from bazzite-network.conf ..."
+            mkdir -p "${bazzite_etc}/ssh/sshd_config.d" "${bazzite_etc}/systemd/system/multi-user.target.wants"
+            printf '%s\n' "${bazzite_key}" > "${bazzite_etc}/ssh/bazzite-ps4-authorized_keys"
+            chmod 644 "${bazzite_etc}/ssh/bazzite-ps4-authorized_keys"
+            # Sorts before Fedora's own files: sshd keeps the first value it sees
+            printf '%s\n' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitRootLogin no' \
+                'AllowUsers bazzite' \
+                'AuthorizedKeysFile .ssh/authorized_keys /etc/ssh/bazzite-ps4-authorized_keys' \
+                > "${bazzite_etc}/ssh/sshd_config.d/01-bazzite-ps4.conf"
+            chmod 600 "${bazzite_etc}/ssh/sshd_config.d/01-bazzite-ps4.conf"
+            ln -sf /usr/lib/systemd/system/sshd.service \
+                "${bazzite_etc}/systemd/system/multi-user.target.wants/sshd.service"
+        fi
+    done
+    unset bazzite_wifi bazzite_pass bazzite_key bazzite_etc bazzite_dir
+fi
+unset bazzite_conf
+unset -f bazzite_get
