@@ -2,26 +2,25 @@ from itertools import product
 import subprocess
 import json
 import os
+import sys
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 import re
 from collections import defaultdict
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# build.py (repo root) is the single source of truth for the published
+# image list -- also used by build.yml, build_iso.yml, and clean.yml. This
+# used to be its own hand-maintained copy here, which could (and did) drift
+# from the real list.
+from build import IMAGES as _BUILD_IMAGES
+from build import sbom_packages
+
 REGISTRY = "ghcr.io/ublue-os/"
 
-IMAGES = [
-    "bazzite",
-    "bazzite-gnome",
-    "bazzite-deck",
-    "bazzite-deck-gnome",
-    "bazzite-deck-nvidia",
-    "bazzite-deck-nvidia-gnome",
-    "bazzite-nvidia",
-    "bazzite-gnome-nvidia",
-    "bazzite-nvidia-open",
-    "bazzite-gnome-nvidia-open",
-]
+IMAGES = sorted(_BUILD_IMAGES)
 
 RETRIES = 3
 RETRY_WAIT = 5
@@ -45,6 +44,7 @@ OTHER_NAMES = {
     "kde": "### KDE Images\n| | Name | Previous | New |\n| --- | --- | --- | --- |{changes}\n\n",
     "gnome": "### Gnome Images\n| | Name | Previous | New |\n| --- | --- | --- | --- |{changes}\n\n",
     "nvidia": "### Nvidia Images\n| | Name | Previous | New |\n| --- | --- | --- | --- |{changes}\n\n",
+    "dx": "### DX Images\n| | Name | Previous | New |\n| --- | --- | --- | --- |{changes}\n\n",
 }
 
 COMMITS_FORMAT = (
@@ -56,7 +56,7 @@ CHANGELOG_TITLE = "{tag}: {pretty}"
 CHANGELOG_FORMAT = """\
 {handwritten}
 
-From previous `{target}` version `{prev}` there have been the following changes. **One package per new version shown.**
+{comparison}
 
 ### Major packages
 | Name | Version |
@@ -72,9 +72,11 @@ From previous `{target}` version `{prev}` there have been the following changes.
 | **OpenGamepadUI** | {pkgrel:opengamepadui} |
 | **PowerStation** | {pkgrel:powerstation} |
 | **SteamOS-Manager** | {pkgrel:steamos-manager-powerstation} |
+| **sched_ext Schedulers** | {pkgrel:scx-scheds} |
 | **UMU Launcher** | {pkgrel:umu-launcher} |
 | **Bazaar** | {pkgrel:bazaar} |
 | **Distrobox** | {pkgrel:distrobox} |
+| **UUPD** | {pkgrel:uupd} |
 | **Gnome** | {pkgrel:gnome-control-center-filesystem} |
 | **KDE** | {pkgrel:plasma-desktop} |
 | **Waydroid** | {pkgrel:waydroid} |
@@ -135,16 +137,16 @@ def get_images():
         yield img, base, de
 
 
-def get_manifests(target: str):
+def get_manifests(target: str, registry: str = REGISTRY, images: list[str] | None = None):
     out = {}
-    imgs = list(get_images())
+    imgs = [entry for entry in get_images() if images is None or entry[0] in images]
     for j, (img, _, _) in enumerate(imgs):
         output = None
         print(f"Getting {img}:{target} manifest ({j+1}/{len(imgs)}).")
         for i in range(RETRIES):
             try:
                 output = subprocess.run(
-                    ["skopeo", "inspect", "docker://" + REGISTRY + img + ":" + target],
+                    ["skopeo", "inspect", "docker://" + registry + img + ":" + target],
                     check=True,
                     stdout=subprocess.PIPE,
                 ).stdout
@@ -219,18 +221,50 @@ def get_sbom(image: str, digest: str) -> dict:
     raise RuntimeError(f"No SBOM file found after pulling {sbom_ref}")
 
 
-def parse_sbom_packages(sbom: dict) -> dict[str, str]:
-    """Parse RPM packages from a Syft-format SBOM."""
-    packages = {}
-    for artifact in sbom.get("artifacts", []):
-        if artifact.get("type") != "rpm":
-            continue
-        name = artifact.get("name")
-        version = artifact.get("version")
-        if name and version:
-            if name not in packages or (":" in version and ":" not in packages[name]):
-                packages[name] = version
+def read_package_file(path: Path, img: str, tag: str) -> dict[str, str] | None:
+    """Packages from a `build.py packages` file, if it describes img:tag."""
+    try:
+        data = json.loads(path.read_text())
+        image, version, packages = data.get("image"), data.get("version"), data["packages"]
+    except (OSError, ValueError, AttributeError, KeyError):
+        return None
+    if image != img or version != tag:
+        print(f"  {path.name} is for {image}:{version}, not {img}:{tag}")
+        return None
     return packages
+
+
+def read_package_files(files_dir: Path | None, tag: str) -> dict[str, dict[str, str]]:
+    """This run's per-image `build.py packages` files that describe tag."""
+    if files_dir is None:
+        return {}
+    files = {}
+    for img in IMAGES:
+        pkgs = read_package_file(files_dir / f"packages-{img}.json", img, tag)
+        if pkgs is not None:
+            files[img] = pkgs
+    return files
+
+
+def write_release_packages(packages: dict[str, dict[str, str]], tag: str, path: Path):
+    path.write_text(json.dumps({"version": tag, "images": packages}, sort_keys=True))
+
+
+def download_release_packages(tag: str) -> dict[str, dict[str, str]]:
+    """Per-image packages from the packages.json attached to release `tag`, if it has one."""
+    cmd = ["gh", "release", "download", tag, "--pattern", "packages.json", "--output", "-"]
+    if repo := os.environ.get("GITHUB_REPOSITORY"):
+        cmd += ["--repo", repo]
+    try:
+        data = json.loads(subprocess.run(cmd, check=True, stdout=subprocess.PIPE).stdout)
+        version, images = data.get("version"), data["images"]
+    except (OSError, subprocess.CalledProcessError, ValueError, AttributeError, KeyError):
+        print(f"No packages.json on release {tag}, using SBOMs")
+        return {}
+    if version != tag or not isinstance(images, dict):
+        print(f"packages.json on release {tag} is for {version}, using SBOMs")
+        return {}
+    return images
 
 
 def tag_sort_key(tag: str):
@@ -256,12 +290,10 @@ def get_release_tag(manifests: dict[str, Any]):
     return max(versions, key=tag_sort_key)
 
 
-def get_prev_tag(target: str, manifests: dict[str, Any], curr: str):
+def get_prev_tag(target: str, manifests: dict[str, Any], curr: str) -> str | None:
     tags = set()
 
-    # Select random manifest to get reference tags from
-    first = next(iter(manifests.values()))
-    for tag in first["RepoTags"]:
+    for tag in {tag for manifest in manifests.values() for tag in manifest["RepoTags"]}:
         # Tags ending with .0 should not exist
         if tag.endswith(".0"):
             continue
@@ -272,33 +304,43 @@ def get_prev_tag(target: str, manifests: dict[str, Any], curr: str):
             if re.match(STABLE_START_PATTERN, tag):
                 tags.add(tag)
 
-    # Remove tags not present in all images
-    for manifest in manifests.values():
-        for tag in list(tags):
-            if tag not in manifest["RepoTags"]:
-                tags.remove(tag)
-
     curr_key = tag_sort_key(curr)
     tags = sorted(
         (t for t in tags if tag_sort_key(t) < curr_key), key=tag_sort_key
     )
-    assert tags, f"No tag older than {curr} found"
-    return tags[-1]
+    if not tags:
+        print(f"Warning: No tag older than {curr} found on any image; skipping comparisons")
+        return None
+    prev = tags[-1]
+    for img, manifest in manifests.items():
+        if prev not in manifest["RepoTags"]:
+            print(f"Warning: {img} has no {prev} tag; skipping its comparisons")
+    return prev
 
 
-def get_packages(tag: str):
+def get_packages(
+    ref: str,
+    tag: str,
+    files: dict[str, dict[str, str]],
+    registry: str = REGISTRY,
+    images: list[str] | None = None,
+):
     packages = {}
-    imgs = list(get_images())
+    imgs = [entry for entry in get_images() if images is None or entry[0] in images]
     for j, (img, _, _) in enumerate(imgs):
-        print(f"Getting packages for {img}:{tag} via SBOM ({j+1}/{len(imgs)})")
+        if img in files:
+            print(f"Got packages for {img}:{tag} from package file ({j+1}/{len(imgs)})")
+            packages[img] = files[img]
+            continue
+        print(f"Getting packages for {img}:{ref} via SBOM ({j+1}/{len(imgs)})")
         try:
-            full_image = REGISTRY + img
-            digest = get_image_digest(full_image, tag)
+            full_image = registry + img
+            digest = get_image_digest(full_image, ref)
             sbom = get_sbom(full_image, digest)
-            packages[img] = parse_sbom_packages(sbom)
+            packages[img] = sbom_packages(sbom)
             print(f"  Found {len(packages[img])} packages")
         except Exception as e:
-            print(f"  Failed to get packages for {img}:{tag}: {e}")
+            print(f"  Failed to get packages for {img}:{ref}: {e}")
             raise
     return packages
 
@@ -310,16 +352,26 @@ def is_nvidia(img: str, lts: bool):
         return "nvidia-open" in img or "deck-nvidia" in img
 
 
-def get_package_groups(prev_tag: str, curr_ref: str):
+def get_package_groups(
+    prev_tag: str | None,
+    curr_ref: str,
+    curr_tag: str,
+    curr_files: dict[str, dict[str, str]],
+    prev_files: dict[str, dict[str, str]],
+    registry: str = REGISTRY,
+    prev_images: list[str] | None = None,
+):
     common = set()
     others = {k: set() for k in OTHER_NAMES.keys()}
 
-    print(f"\nFetching current packages for {curr_ref}...")
-    npkg = get_packages(curr_ref)
+    print(f"\nFetching current packages for {curr_tag}...")
+    npkg = get_packages(curr_ref, curr_tag, curr_files, registry)
+    if prev_tag is None:
+        return [], {k: [] for k in OTHER_NAMES}, npkg, {}
     print(f"\nFetching previous packages for {prev_tag}...")
-    ppkg = get_packages(prev_tag)
+    ppkg = get_packages(prev_tag, prev_tag, prev_files, registry, images=prev_images)
 
-    keys = set(npkg.keys()) | set(ppkg.keys())
+    keys = set(npkg.keys()) & set(ppkg.keys())
     pkg = defaultdict(set)
     for k in keys:
         pkg[k] = set(npkg.get(k, {})) | set(ppkg.get(k, {}))
@@ -356,6 +408,8 @@ def get_package_groups(prev_tag: str, curr_ref: str):
             if t == "deck" and base != "deck":
                 continue
             if t == "desktop" and base == "deck":
+                continue
+            if t == "dx" and not _BUILD_IMAGES[img].get("build_dx", False):
                 continue
 
             if first:
@@ -477,13 +531,25 @@ def generate_changelog(
     target: str,
     pretty: str | None,
     workdir: str,
-    prev_tag: str,
+    prev_tag: str | None,
     curr_tag: str,
     prev_manifests,
     manifests,
+    curr_files: dict[str, dict[str, str]] | None = None,
+    prev_files: dict[str, dict[str, str]] | None = None,
+    packages_out: Path | None = None,
+    registry: str = REGISTRY,
 ):
-    common, others, curr_packages, prev_packages = get_package_groups(prev_tag, target)
+    common, others, curr_packages, prev_packages = get_package_groups(
+        prev_tag, target, curr_tag, curr_files or {}, prev_files or {}, registry,
+        prev_images=list(prev_manifests),
+    )
+    if packages_out is not None:
+        write_release_packages(curr_packages, curr_tag, packages_out)
     versions = get_versions(curr_packages)
+    comparison_versions = get_versions({
+        img: packages for img, packages in curr_packages.items() if img in prev_packages
+    })
     prev_versions = get_versions(prev_packages)
 
     prev, curr = prev_tag, curr_tag
@@ -515,13 +581,34 @@ def generate_changelog(
         changelog.replace(
             "{handwritten}", handwritten if handwritten else HANDWRITTEN_PLACEHOLDER
         )
+        .replace(
+            "{comparison}",
+            "From previous `{target}` version `{prev}` there have been the following changes. "
+            "**One package per new version shown.**"
+            if prev is not None
+            else "No previous `{target}` version is available on any image. "
+            "Package and commit comparisons are unavailable for this release.",
+        )
         .replace("{target}", target)
-        .replace("{prev}", prev)
+        .replace("{prev}", prev or "")
         .replace("{curr}", curr)
     )
 
+    missing = sorted(set(curr_packages) - set(prev_packages))
+    if prev is not None and missing:
+        changelog = changelog.replace(
+            "\n\n### Major packages",
+            "\n\nImages without a previous version (excluded from comparisons): "
+            + ", ".join(f"`{img}`" for img in missing)
+            + ".\n\n### Major packages",
+        )
+
     for pkg, v in versions.items():
-        if pkg not in prev_versions or prev_versions[pkg] == v:
+        if (
+            pkg not in prev_versions
+            or prev_versions[pkg] == v
+            or comparison_versions.get(pkg) != v
+        ):
             changelog = changelog.replace(
                 "{pkgrel:" + (PKG_ALIAS.get(pkg, None) or pkg) + "}",
                 PATTERN_PKGREL.format(version=v),
@@ -535,12 +622,16 @@ def generate_changelog(
     changelog = re.sub(PKGREL_PATTERN, "N/A", changelog)
 
     changes = ""
-    changes += get_commits(prev_manifests, manifests, workdir)
-    common = calculate_changes(common, prev_versions, versions)
+    if prev_tag is not None:
+        comparison_manifests = {
+            img: manifests[img] for img in prev_manifests if img in manifests
+        }
+        changes += get_commits(prev_manifests, comparison_manifests, workdir)
+    common = calculate_changes(common, prev_versions, comparison_versions)
     if common:
         changes += COMMON_PAT.format(changes=common)
     for k, v in others.items():
-        chg = calculate_changes(v, prev_versions, versions)
+        chg = calculate_changes(v, prev_versions, comparison_versions)
         if chg:
             changes += OTHER_NAMES[k].format(changes=chg)
 
@@ -559,7 +650,11 @@ def main():
     parser.add_argument("--pretty", help="Subject for the changelog")
     parser.add_argument("--workdir", help="Git directory for commits")
     parser.add_argument("--handwritten", help="Handwritten changelog")
+    parser.add_argument("--packages-dir", type=Path, help="This run's `build.py packages` files")
+    parser.add_argument("--packages-out", type=Path, help="Where to write packages.json for the release")
+    parser.add_argument("--registry", default=REGISTRY, help=f"Image registry prefix (default: {REGISTRY})")
     args = parser.parse_args()
+    registry = args.registry.rstrip("/") + "/"
 
     # Remove refs/tags, refs/heads, refs/remotes e.g.
     # Tags cannot include / anyway.
@@ -568,13 +663,16 @@ def main():
     if target == "main":
         target = "stable"
 
-    manifests = get_manifests(target)
+    manifests = get_manifests(target, registry)
     curr = get_release_tag(manifests)
     prev = get_prev_tag(target, manifests, curr)
     print(f"Previous tag: {prev}")
     print(f" Current tag: {curr}")
 
-    prev_manifests = get_manifests(prev)
+    prev_images = [
+        img for img, manifest in manifests.items() if prev in manifest["RepoTags"]
+    ]
+    prev_manifests = get_manifests(prev, registry, images=prev_images) if prev is not None else {}
     title, changelog = generate_changelog(
         args.handwritten,
         target,
@@ -584,6 +682,10 @@ def main():
         curr,
         prev_manifests,
         manifests,
+        curr_files=read_package_files(args.packages_dir, curr),
+        prev_files=download_release_packages(prev) if prev is not None else {},
+        packages_out=args.packages_out,
+        registry=registry,
     )
 
     print(f"Changelog:\n# {title}\n{changelog}")

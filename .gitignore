@@ -1,3 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
 
 # PS4 install artifacts (the image can contain WiFi credentials)
 bazzite-ps4.ext4.xz

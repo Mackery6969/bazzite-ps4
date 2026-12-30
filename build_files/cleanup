@@ -1,8 +1,11 @@
 #!/usr/bin/bash
+# Used by Containerfile.ps4. Upstream now has its own version in build_files/cleanup.sh,
+# which is written for its full build; this one stays so the PS4 image doesn't change.
 
 set -eoux pipefail
 
 rm -rf /tmp/* || true
 rm -rf /var/log/dnf5.log || true
+# shellcheck disable=SC2115
 rm -rf /boot/* || true
 rm -rf /boot/.* || true

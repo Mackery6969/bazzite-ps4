@@ -54,7 +54,7 @@ fi
 # Install dracut-live and regenerate the initramfs
 dnf install -y dracut-live
 kernel=$(kernel-install list --json pretty | jq -r '.[] | select(.has_kernel == true) | .version')
-DRACUT_NO_XATTR=1 dracut -v --force --zstd --reproducible --no-hostonly \
+DRACUT_NO_XATTR=1 dracut -v --force --reproducible --no-hostonly \
     --add "dmsquash-live dmsquash-live-autooverlay" \
     "/usr/lib/modules/${kernel}/initramfs.img" "${kernel}"
 
@@ -80,6 +80,31 @@ dnf install -y grub2-efi-x64-cdboot
 # image-builder expects the EFI directory to be in /boot/efi
 mkdir -p /boot/efi
 cp -av /usr/lib/efi/*/*/EFI /boot/efi/
+
+# Copy in the iso config for image-builder
+mkdir -p /usr/lib/bootc-image-builder
+cp /src/iso.yaml /usr/lib/bootc-image-builder/iso.yaml
+
+if [[ $(arch) == "x86_64" ]]; then
+  dnf -y install memtest86+
+  # MokManager expects its binary in EFI/BOOT on removable media.
+  # https://github.com/ublue-os/titanoboa/issues/155
+  cp -av /boot/efi/EFI/fedora/mmx64.efi /boot/efi/EFI/BOOT/mmx64.efi
+  cp -av "/usr/lib64/memtest86+/memtest86+x64.efi" /boot/efi/EFI/BOOT
+  # we don't need it
+  rm /boot/memtest86+x64.bin
+  yq -i '
+    .grub2.entries += [
+      {
+        "name": "Memory Test (memtest86+) (Turn off Secure Boot in BIOS/UEFI Firmware Settings)",
+        "linux": "/EFI/BOOT/memtest86+x64.efi"
+      }
+    ] | (.grub2.entries[].name, .grub2.entries[].linux) style="double"
+  ' /usr/lib/bootc-image-builder/iso.yaml
+fi
+
+# debug remove me
+cat /usr/lib/bootc-image-builder/iso.yaml
 
 # Remove fallback efi
 cp -v /boot/efi/EFI/fedora/grubx64.efi /boot/efi/EFI/BOOT/fbx64.efi # NOTE: remove this line if breaks bootloader
@@ -124,9 +149,9 @@ WantedBy=multi-user.target
 EOF
 systemctl enable var-lib-flatpak.mount
 
-# Copy in the iso config for image-builder
-mkdir -p /usr/lib/bootc-image-builder
-cp /src/iso.yaml /usr/lib/bootc-image-builder/iso.yaml
+# systemd-tmpfiles fails to label the install target when /mnt is a symlink
+rm /mnt
+mkdir /mnt
 
 # Clean up dnf cache to save space
 dnf clean all

@@ -603,7 +603,7 @@ automounting ACTION="":
       pkexec /usr/bin/bash -lc '
         set -eo pipefail
         rm -f /etc/udev/rules.d/99-media-automount.rules
-        if systemctl status --no-pager ublue-os-media-automount.service >/dev/null 2>&1; then
+        if systemctl cat ublue-os-media-automount.service >/dev/null 2>&1; then
           systemctl enable --now ublue-os-media-automount.service
         fi
       '
@@ -612,7 +612,7 @@ automounting ACTION="":
       pkexec /usr/bin/bash -lc '
         set -eo pipefail
         rm -f /etc/udev/rules.d/99-media-automount.rules
-        if systemctl status --no-pager ublue-os-media-automount.service >/dev/null 2>&1; then
+        if systemctl cat ublue-os-media-automount.service >/dev/null 2>&1; then
           systemctl disable ublue-os-media-automount.service
         fi
       '
@@ -960,13 +960,16 @@ configure-us-intl-dead-keys:
         echo ""
         echo "Applies a Windows/Mac-like behavior for US international keyboard layouts with dead keys."
         echo "When enabled, dead keys will produce accented characters directly (e.g., ' + e = é)."
-        echo "This will set the input method module to 'fcitx' and download a custom .XCompose file."
+        echo "This sets the fcitx input method (XMODIFIERS/XCOMPOSEFILE) and downloads a custom .XCompose file."
+        echo "GTK/Qt/SDL IM module env vars are intentionally not set; apps use the native Wayland"
+        echo "input method protocol via the compositor (KWin virtual keyboard) instead."
         echo ""
         echo "This requires the \"US International with dead keys\" input method keyboard layout to be selected"
         echo "in your system settings and will only take effect after a logout/restart."
         echo ""
         echo "Some flatpak applications (e.g. Discord) may not respect this setting due to sandboxing limitations."
-        echo "Use the override option in this script to apply environment variables to those applications."
+        echo "Use the override option in this script to apply the env variables and mount the"
+        echo "compose file into those applications."
         echo ""
         OPTION="$(ugum choose "Apply to user" "Remove from user" "Apply to flatpak environment" "Remove from flatpak environment" "Exit without saving")"
     fi
@@ -975,9 +978,6 @@ configure-us-intl-dead-keys:
             curl -fsSL "${XCOMPOSE_REMOTE_LOCATION}" -o "${XCOMPOSE_FILE}"
             mkdir -p "$(dirname "${INPUT_MODULE_ENV_FILE}")"
             cat > "${INPUT_MODULE_ENV_FILE}" <<-EOF
-    export GTK_IM_MODULE=fcitx
-    export QT_IM_MODULE=fcitx
-    export SDL_IM_MODULE=fcitx
     export XMODIFIERS=@im=fcitx
     export XCOMPOSEFILE=$HOME/.XCompose
     EOF
@@ -995,12 +995,10 @@ configure-us-intl-dead-keys:
               echo "No app selected. Aborting."
               exit 0
             fi
-            flatpak override --user --env=GTK_IM_MODULE=fcitx "${APP_ID}"
-            flatpak override --user --env=QT_IM_MODULE=fcitx "${APP_ID}"
-            flatpak override --user --env=SDL_IM_MODULE=fcitx "${APP_ID}"
             flatpak override --user --env=XMODIFIERS=@im=fcitx "${APP_ID}"
             flatpak override --user --env=XCOMPOSEFILE=$HOME/.XCompose "${APP_ID}"
-            echo -e "Flatpak environment overrides ${bold}${green}applied${normal} to ${bold}${app}${normal}"
+            flatpak override --user --filesystem="$HOME/.XCompose:ro" "${APP_ID}"
+            echo -e "Flatpak environment overrides ${bold}${green}applied${normal} to ${bold}${APP_ID}${normal}"
             ;;
         "Remove from flatpak environment")
             SELECTION=$(flatpak list --columns=name,application | fzf)
@@ -1009,11 +1007,13 @@ configure-us-intl-dead-keys:
               echo "No app selected. Aborting."
               exit 0
             fi
+            # The IM module unsets also clean up overrides applied by older recipe versions.
             flatpak override --user --unset-env=GTK_IM_MODULE "${APP_ID}"
             flatpak override --user --unset-env=QT_IM_MODULE "${APP_ID}"
             flatpak override --user --unset-env=SDL_IM_MODULE "${APP_ID}"
             flatpak override --user --unset-env=XMODIFIERS "${APP_ID}"
             flatpak override --user --unset-env=XCOMPOSEFILE "${APP_ID}"
+            flatpak override --user --nofilesystem="$HOME/.XCompose" "${APP_ID}"
             echo -e "Flatpak environment overrides ${bold}${red}removed${normal} from ${bold}${APP_ID}${normal}"
             ;;
         *)
@@ -1272,92 +1272,6 @@ password-feedback ACTION="":
       echo "enabled, restart terminal to see changes"
     fi
 
-alias toggle-global-fsr4 := global-fsr4
-
-# Manage global Proton FSR4 upgrade on RDNA4 GPUs; upgrades FSR 3.1+ → FSR 4 on Proton 10 or GE 10-25 or later. Options: enable | disable
-[group("gaming")]
-global-fsr4 ACTION="":
-    #!/usr/bin/bash
-    set -euo pipefail
-    source /usr/lib/ujust/ujust.sh
-
-    FILE="$HOME/.config/environment.d/99-proton-fsr4.conf"
-
-    CURRENT="Disabled"
-    if [[ -f "$FILE" ]]; then
-        CURRENT="Enabled"
-    fi
-
-    OPTION="{{ ACTION }}"
-    if [[ -z "$OPTION" ]]; then
-        echo -e "${bold}Global FSR4 (RDNA4):${normal} $CURRENT"
-        echo ""
-        echo "Enables Proton's FSR4 upgrade path on RDNA4 GPUs (e.g. RX 9070 XT)."
-        echo "When enabled, Proton can upgrade games using FSR 3.1+ to FSR 4"
-        echo "and automatically fetch the required FSR4 DLL."
-        echo ""
-        OPTION="$(ugum choose "Enable" "Disable" "Exit without saving")"
-    fi
-
-    case "$OPTION" in
-        Enable|enable)
-            mkdir -p "$HOME/.config/environment.d"
-            echo "PROTON_FSR4_UPGRADE=1" > "$FILE"
-            echo -e "${green}${bold}Enabled${normal}: PROTON_FSR4_UPGRADE=1"
-            ;;
-        Disable|disable)
-            rm -f "$FILE"
-            echo -e "${red}${bold}Disabled${normal}: PROTON_FSR4_UPGRADE removed"
-            ;;
-        *)
-            echo "No changes made."
-            ;;
-    esac
-
-alias toggle-global-fsr4-rdna3 := global-fsr4-rdna3
-
-# Manage global Proton FSR4 upgrade on RDNA3 GPUs; upgrades FSR 3.1+ → FSR 4, only compatible with Proton GE, Proton EM, or similar forks. Options: enable | disable
-[group("gaming")]
-global-fsr4-rdna3 ACTION="":
-    #!/usr/bin/bash
-    set -euo pipefail
-    source /usr/lib/ujust/ujust.sh
-
-    FILE="$HOME/.config/environment.d/99-proton-fsr4-rdna3.conf"
-
-    CURRENT="Disabled"
-    if [[ -f "$FILE" ]]; then
-        CURRENT="Enabled"
-    fi
-
-    OPTION="{{ ACTION }}"
-    if [[ -z "$OPTION" ]]; then
-        echo -e "${bold}Global FSR4 (RDNA3):${normal} $CURRENT"
-        echo ""
-        echo "Enables Proton's FSR4 upgrade path on RDNA3 GPUs (e.g. RX 7900 XTX)."
-        echo "When enabled, Proton can upgrade games using FSR 3.1+ to FSR 4 (FP8 Emulation)"
-        echo "and automatically fetch the required FSR4 DLL."
-        echo ""
-        echo -e "${bold}Note:${normal} This is only compatible with Proton GE, Proton EM, or similar forks."
-        echo ""
-        OPTION="$(ugum choose "Enable" "Disable" "Exit without saving")"
-    fi
-
-    case "$OPTION" in
-        Enable|enable)
-            mkdir -p "$HOME/.config/environment.d"
-            echo "PROTON_FSR4_RDNA3_UPGRADE=1" > "$FILE"
-            echo -e "${green}${bold}Enabled${normal}: PROTON_FSR4_RDNA3_UPGRADE=1"
-            ;;
-        Disable|disable)
-            rm -f "$FILE"
-            echo -e "${red}${bold}Disabled${normal}: PROTON_FSR4_RDNA3_UPGRADE removed"
-            ;;
-        *)
-            echo "No changes made."
-            ;;
-    esac
-
 # Manage global Proton DLSS upgrade; updates DLSS DLLs for Proton. Options: enable | disable
 [group("gaming")]
 global-dlss ACTION="":
@@ -1451,6 +1365,19 @@ get-logs:
     #!/bin/bash
     set -euo pipefail
     source /usr/lib/ujust/ujust.sh
+    check_url_accessible() {
+      url=$1
+     if curl --connect-timeout 10 --max-time 15 --silent --head  --output /dev/null "$url" ; then
+         return 0
+     else
+         echo "URL $url is not reachable."
+         return 1
+     fi
+    }
+    if ! check_url_accessible https://centos.org/; then
+      echo "Could not upload logs. Please check your internet connection and try again."
+      exit 7
+    fi
     echo -e "${red}${bold}Generating and uploading system information and logs for Bazzite Support...${normal}"
     echo " "
     # Upload system status information

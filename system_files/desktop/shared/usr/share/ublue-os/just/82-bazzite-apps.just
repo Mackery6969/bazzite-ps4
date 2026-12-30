@@ -24,20 +24,23 @@ _install_appimage_file $APPIMAGE_SRC $filename="":
     sleep 3
     LC_ALL=C flatpak run it.mijorus.gearlever "$appimage_file" <&-
 
-# Manage CoolerControl, a GUI for viewing sensors and creating fan and pump profiles. Options: status | install | uninstall
+# Enable Terra repositories
+_enable_terra:
+    #!/usr/bin/bash
+    sudo dnf5 config-manager enable terra
+    sudo dnf5 config-manager enable terra-extras
+
+# Install Amethyst Mod Manager, a powerful MO2-like mod manager which supports many games. Options: status | install | install-beta | add-to-steam | uninstall
 [group("apps")]
-install-coolercontrol ACTION="":
+install-amethyst-mod-manager ACTION="":
     #!/usr/bin/env bash
     set -eo pipefail
     source /usr/lib/ujust/ujust.sh
 
-    layered_package() {
-        local pkg="$1"
-        rpm-ostree status --json | jq -e ".deployments[] | select(.booted == true) | .packages | index(\"$pkg\")" > /dev/null
-    }
+    AMM_SHORTCUT="${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share/applications/io.github.Amethyst.ModManager.desktop"
 
     get_status_token() {
-        if layered_package liquidctl && layered_package coolercontrol; then
+        if [[ -f "$AMM_SHORTCUT" ]]; then
             echo "install"
         else
             echo "uninstall"
@@ -45,51 +48,130 @@ install-coolercontrol ACTION="":
     }
 
     get_current_status() {
-        if layered_package liquidctl && layered_package coolercontrol; then
+        if [[ "$(get_status_token)" == "install" ]]; then
             echo "Installed"
-        elif layered_package liquidctl || layered_package coolercontrol; then
-            echo "Partially Installed"
         else
             echo "Not Installed"
         fi
     }
 
-    install_coolercontrol() {
-        echo '{{ YELLOW }}This recipe will proceed to {{ BOLD }}layer{{ NORMAL }} {{ YELLOW }}CoolerControl{{ NORMAL }}.'
-        echo '{{ YELLOW }}If updates start to fail, please use "{{ BOLD }}rpm-ostree reset{{ NORMAL }}"'
-        echo '{{ YELLOW }}See https://docs.bazzite.gg/Installing_and_Managing_Software/rpm-ostree/#major-caveats-using-rpm-ostree{{ NORMAL }}'
+    install_amm_stable() {
+        echo "Installing Amethyst Mod Manager..."
+        flatpak remote-add --if-not-exists --user modmanager-origin https://chrisdkn.github.io/Amethyst-Mod-Manager/amethyst.flatpakrepo
+        flatpak install -y --user modmanager-origin io.github.Amethyst.ModManager/x86_64/stable
+    }
 
-        packages=()
-        for pkg in liquidctl coolercontrol; do
-            if layered_package "$pkg"; then
-                echo "$pkg is already layered, skipping."
-            else
-                packages+=("$pkg")
-            fi
-        done
+    install_amm_beta() {
+        echo "Installing Amethyst Mod Manager (Beta)..."
+        flatpak remote-add --if-not-exists --user modmanager-origin https://chrisdkn.github.io/Amethyst-Mod-Manager/amethyst.flatpakrepo
+        flatpak install -y --user modmanager-origin io.github.Amethyst.ModManager/x86_64/beta
+    }
 
-        if [ ${#packages[@]} -gt 0 ]; then
-            repo_path="/etc/yum.repos.d/terra.repo"
+    add_amm_to_steam() {
+        echo "Adding Amethyst Mod Manager to your Steam library..."
+        /usr/bin/steamos-add-to-steam "$AMM_SHORTCUT"
+        echo "AMM has been added to your Steam library and can be launched in Gaming Mode."
+    }
 
-            if ( ! grep -q "enabled=0" "$repo_path" ); then  # if not matches found
-                echo 'Terra Repository is already enabled, skipping.'
-            else
-                echo 'Enabling Terra Repository.'
-                sudo sed -i 's@enabled=0@enabled=1@g' "$repo_path"
-            fi
+    uninstall_amm() {
+        echo "Uninstalling Amethyst Mod Manager..."
+        flatpak uninstall -y --user io.github.Amethyst.ModManager/x86_64/beta io.github.Amethyst.ModManager/x86_64/stable || true
+        flatpak remote-delete --user modmanager-origin
+    }
 
-            echo "Installing: ${packages[*]}"
-            rpm-ostree install -y "${packages[@]}"
-            echo 'Complete, please reboot to apply changes.'
+    OPTION="{{ ACTION }}"
+        if [[ "$OPTION" == "help" ]]; then
+            echo "Usage: ujust install-amethyst-mod-manager <option>"
+            echo "  <option>: Specify the quick option to skip the prompt"
+            echo "  Use 'status' to print the current portal token"
+            echo "  Use 'install' to install or switch to Amethyst Mod Manager Stable"
+            echo "  Use 'install-beta' to install or switch to AMM Beta"
+            echo "  Use 'add-to-steam' to make the app available in Gaming Mode"
+            echo "  Use 'uninstall' to uninstall AMM"
+            exit 0
+        elif [[ "$OPTION" == "status" ]]; then
+            get_status_token
+            exit 0
+        elif [[ "$OPTION" == "install" ]]; then
+            install_amm_stable
+            exit 0
+        elif [[ "$OPTION" == "install-beta" ]]; then
+            install_amm_beta
+            exit 0
+        elif [[ "$OPTION" == "add-to-steam" ]]; then
+            add_amm_to_steam
+            exit 0
+        elif [[ "$OPTION" == "uninstall" ]]; then
+            uninstall_amm
+            exit 0
+        elif [[ -z "$OPTION" ]]; then
+            current_status=$(get_current_status)
+            echo "${bold}Amethyst Mod Manager${normal}"
+            echo "Current status: $current_status"
+            OPTION=$(ugum choose "Install" "Install (Beta)" "Add to Steam library" "Uninstall" "Exit without changes")
+            case "$OPTION" in
+                "Install")
+                    install_amm_stable
+                    ;;
+                "Install (Beta)")
+                    install_amm_beta
+                    ;;
+                "Add to Steam library")
+                    add_amm_to_steam
+                    ;;
+                "Uninstall")
+                    uninstall_amm
+                    ;;
+                *)
+                    echo "No changes made."
+                    ;;
+            esac
+            exit 0
+        fi
+
+# Manage CoolerControl for viewing sensors and creating fan and pump profiles. Options: status | install | uninstall
+[group("apps")]
+install-coolercontrol ACTION="":
+    #!/usr/bin/env bash
+    set -eo pipefail
+    source /usr/lib/ujust/ujust.sh
+
+    QUADLET=/etc/containers/systemd/coolercontrol.container
+    IMAGE=docker.io/coolercontrol/coolercontrold:latest
+    DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    DESKTOP_FILE="$DESKTOP_DIR/org.coolercontrol.CoolerControl.desktop"
+    ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+    ICON_FILE="$ICON_DIR/coolercontrol-web.svg"
+
+    get_status_token() {
+        if [[ -f "$QUADLET" ]]; then
+            echo "install"
         else
-            echo "No changes were made."
+            echo "uninstall"
         fi
     }
 
-    uninstall_coolercontrol() {
-        packages=()
+    get_current_status() {
+        if [[ "$(get_status_token)" == "install" ]]; then
+            echo "Installed"
+        else
+            echo "Not Installed"
+        fi
+    }
+
+    cleanup_layered_coolercontrol() {
+        local deployment service_state pkg
+        local -a packages=()
+        deployment=$(rpm-ostree status --json)
+        # The default deployment includes pending installs and removals.
+        deployment=$(jq -e '.deployments[0] | .["requested-packages"] // .packages' <<< "$deployment")
+        service_state=$(systemctl show --property=LoadState --value coolercontrold.service)
+        if [[ "$service_state" != "not-found" ]]; then
+            sudo systemctl disable --now coolercontrold.service
+        fi
+
         for pkg in liquidctl coolercontrol; do
-            if layered_package "$pkg"; then
+            if jq -e --arg pkg "$pkg" 'index($pkg) != null' <<< "$deployment" > /dev/null; then
                 packages+=("$pkg")
             fi
         done
@@ -97,10 +179,82 @@ install-coolercontrol ACTION="":
         if [ ${#packages[@]} -gt 0 ]; then
             echo "Uninstalling: ${packages[*]}"
             rpm-ostree uninstall -y "${packages[@]}"
-            echo 'Complete, please reboot to apply changes.'
-        else
-            echo "CoolerControl is not layered."
+            echo 'RPM layers removed from the next deployment; reboot to finish removing the native packages.'
         fi
+    }
+
+    install_coolercontrol() {
+        cleanup_layered_coolercontrol
+
+        local podman_args="--privileged"
+        if command -v nvidia-smi > /dev/null; then
+            podman_args+=" --device=nvidia.com/gpu=all"
+        fi
+
+        sudo podman pull "$IMAGE"
+        sudo mkdir -p /etc/coolercontrol /var/lib/coolercontrol/plugins /etc/containers/systemd
+        sudo tee "$QUADLET" > /dev/null <<EOF
+    [Unit]
+    Description=CoolerControl Container
+    Wants=network-online.target
+    After=network-online.target
+
+    [Container]
+    Image=$IMAGE
+    ContainerName=coolercontrold
+    PublishPort=127.0.0.1:11987:11987
+    Volume=/etc/coolercontrol:/etc/coolercontrol
+    Volume=/var/lib/coolercontrol:/var/lib/coolercontrol
+    Volume=/etc/localtime:/etc/localtime
+
+    # make dbus sleep listener work
+    Volume=/var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket
+    Environment=CC_DBUS=ON
+
+    PodmanArgs=$podman_args
+    AutoUpdate=registry
+
+    [Service]
+    Restart=always
+    TimeoutStartSec=900
+
+    [Install]
+    WantedBy=multi-user.target
+    EOF
+        sudo systemctl daemon-reload
+        sudo systemctl restart coolercontrol.service
+        mkdir -p "$DESKTOP_DIR" "$ICON_DIR"
+        curl -fsSL --remove-on-error \
+            https://raw.githubusercontent.com/codifryed/coolercontrol/40c9d78888c3eebf40e136d759cd7206af70c724/packaging/metadata/org.coolercontrol.CoolerControl.svg \
+            -o "$ICON_FILE"
+        cat > "$DESKTOP_FILE" <<EOF
+    [Desktop Entry]
+    Type=Application
+    Name=CoolerControl Web UI
+    Comment=Monitor sensors and configure fan and pump profiles
+    Exec=xdg-open http://localhost:11987/
+    Icon=$ICON_FILE
+    Terminal=false
+    Categories=System;Monitor;
+    EOF
+        rm -f "$DESKTOP_DIR/coolercontrol-web.desktop"
+        echo 'Added CoolerControl Web UI to the application menu.'
+        echo 'CoolerControl is available at http://localhost:11987/'
+        echo 'The container runs privileged for hardware access. See https://docs.coolercontrol.org/installation/docker.html#device-access to restrict access.'
+    }
+
+    uninstall_coolercontrol() {
+        cleanup_layered_coolercontrol
+
+        if [[ -f "$QUADLET" ]]; then
+            sudo systemctl stop coolercontrol.service
+            sudo rm -f "$QUADLET"
+            sudo systemctl daemon-reload
+        fi
+        sudo podman rm -f --ignore coolercontrold
+        sudo podman image rm --ignore "$IMAGE"
+        rm -f "$DESKTOP_FILE" "$DESKTOP_DIR/coolercontrol-web.desktop" "$ICON_FILE"
+        echo 'CoolerControl uninstalled. Configuration is preserved in /etc/coolercontrol.'
     }
 
     OPTION="{{ ACTION }}"
@@ -363,7 +517,7 @@ asus ACTION="":
             sudo udevadm control --reload
             sudo udevadm trigger
             systemctl --user daemon-reload
-            systemctl --user enable --now asusd-user.service
+            systemctl --user disable --now asusd-user.service
             echo 'Complete, all required services are enabled.'
         else
             echo "No changes were made."
@@ -547,7 +701,7 @@ install-openrazer ACTION="":
         fi
     }
     get_current_status() {
-        if ! layered_package openrazer-daemon; then
+        if ! [[ -f "$HOME/.config/systemd/user/openrazer-daemon.service" ]]; then
             echo "Not Installed"
         elif flatpak_installed xyz.z3ntu.razergenie; then
             echo "Installed (Razer Genie)"
@@ -578,36 +732,53 @@ install-openrazer ACTION="":
             echo "Not Selecting GUI Frontend"
         fi
 
-        sudo rm -f /etc/yum.repos.d/hardware:razer.repo
-        repo_path="/etc/yum.repos.d/terra.repo"
-        if ( ! grep -q "enabled=0" "$repo_path" ); then  # if not matches found
-            echo 'Terra Repository is already enabled, skipping.'
-        else
-            echo 'Enabling Terra Repository.'
-            sudo sed -i 's@enabled=0@enabled=1@g' "$repo_path"
-        fi
-        rpm-ostree install -y openrazer-daemon
+        cleanup_layered_openrazer
+
+        echo "Installing Openrazer..."
+        mkdir -p /tmp/openrazer && \
+        curl -s https://api.github.com/repos/openrazer/openrazer/releases/latest \
+        | jq -r '.assets | sort_by(.created_at) | .[] | select (.name|test("openrazer.*tar.xz$")) | .browser_download_url' \
+        | wget -qi - -O /tmp/openrazer/openrazer.tar.xz && \
+        tar --strip-components=1 -xvf /tmp/openrazer/openrazer.tar.xz -C /tmp/openrazer >/dev/null 2>&1 && \
+        cd /tmp/openrazer/daemon && \
+        PREFIX=~/.local make install >/dev/null 2>&1 && \
+        mkdir -p ~/.config/systemd/user/ && \
+        mv ~/.local/lib/systemd/user/openrazer-daemon.service ~/.config/systemd/user && \
+        pip install --user daemonize gobject && \
+        mkdir -p ~/.config/openrazer && \
+        cp ~/.local/share/openrazer/razer.conf.example ~/.config/openrazer/razer.conf && \
+        systemctl --user daemon-reload && \
+        systemctl enable --user --now openrazer-daemon
         if ! grep -q "plugdev" /etc/group; then
             sudo bash -c 'grep "plugdev" /lib/group >> /etc/group'
         fi
         sudo usermod -a -G plugdev "$USER"
         echo "$OPENRAZER_CONFIGURATOR_APP is installed"
-        echo "Please reboot to apply needed changes."
+        echo "Please re-login to apply needed changes."
     }
-    uninstall_openrazer() {
+    cleanup_layered_openrazer() {
         if layered_package openrazer-daemon; then
             rpm-ostree uninstall -y openrazer-daemon
-            echo "OpenRazer daemon has been uninstalled."
+            echo "OpenRazer daemon RPM has been uninstalled. Please reboot to apply needed changes."
         else
             echo "OpenRazer daemon is not layered."
         fi
+    }
+    uninstall_openrazer() {
+        systemctl disable --user --now openrazer-daemon
+        cleanup_layered_openrazer
+        rm ~/.local/bin/openrazer-daemon
+        pip uninstall -y openrazer_daemon
+        rm -rf ~/.local/share/openrazer
+        rm ~/.local/share/man/man8/openrazer-daemon.8.gz
+        rm ~/.local/share/man/man5/razer.conf.5.gz
+        rm ~/.config/systemd/user/openrazer-daemon.service
         if flatpak_installed xyz.z3ntu.razergenie; then
             flatpak --system remove -y xyz.z3ntu.razergenie
         fi
         if flatpak_installed app.polychromatic.controller; then
             flatpak --system remove -y app.polychromatic.controller
         fi
-        echo "Please reboot to apply needed changes."
     }
     OPTION="{{ ACTION }}"
     if [[ "$OPTION" == "help" ]]; then
@@ -680,7 +851,7 @@ get-emudeck ACTION="":
     install_emudeck() {
         remote_appimage_url="$(
             curl -s https://api.github.com/repos/EmuDeck/emudeck-electron/releases/latest | \
-            jq -r ".assets[] | select(.name | test(\".*AppImage\")) | .browser_download_url"
+            jq -r ".assets[] | select(.name | test(\".*x86_64.AppImage\")) | .browser_download_url"
         )"
         just _install_appimage_file "$remote_appimage_url"
     }
@@ -906,13 +1077,30 @@ resilio-sync ACTION="":
     }
     install_resilio_sync() {
         just distrobox-check-fedora
-        distrobox-enter -n fedora -- bash -c 'sudo rpm --import https://linux-packages.resilio.com/resilio-sync/key.asc' && \
-        distrobox-enter -n fedora -- bash -c 'sudo wget https://raw.githubusercontent.com/ublue-os/bazzite/main/post_install_files/resilio_sync/resilio-sync.repo -O /etc/yum.repos.d/resilio-sync.repo' && \
-        distrobox-enter -n fedora -- bash -c 'sudo dnf install -y resilio-sync' && \
-        mkdir -p ~/.config/systemd/user/ && \
-        rm -f ~/.config/systemd/user/fedora-resilio-sync.service && \
-        wget https://raw.githubusercontent.com/ublue-os/bazzite/main/post_install_files/resilio_sync/fedora-resilio-sync.service -O ~/.config/systemd/user/fedora-resilio-sync.service && \
-        systemctl --user daemon-reload && \
+        distrobox-enter -n fedora -- bash -c 'sudo rpm --import https://linux-packages.resilio.com/resilio-sync/key.asc'
+        distrobox-enter -n fedora --no-tty -- sudo tee /etc/yum.repos.d/resilio-sync.repo > /dev/null <<'EOF'
+    [resilio-sync]
+    name=Resilio Sync
+    baseurl=https://linux-packages.resilio.com/resilio-sync/rpm/$basearch
+    enabled=1
+    gpgcheck=1
+    EOF
+        distrobox-enter -n fedora -- bash -c 'sudo dnf install -y resilio-sync'
+        mkdir -p ~/.config/systemd/user/
+        rm -f ~/.config/systemd/user/fedora-resilio-sync.service
+        cat > ~/.config/systemd/user/fedora-resilio-sync.service <<'EOF'
+    [Unit]
+    Description=Resilio Sync per-user service
+    After=network.target
+
+    [Service]
+    Type=simple
+    ExecStart=/usr/bin/distrobox-enter -n fedora -- /usr/bin/rslsync --nodaemon
+
+    [Install]
+    WantedBy=default.target
+    EOF
+        systemctl --user daemon-reload
         systemctl enable --user --now fedora-resilio-sync.service
     }
     uninstall_resilio_sync() {
@@ -978,8 +1166,9 @@ opentabletdriver ACTION="":
     }
     install_opentabletdriver() {
         echo "Installing OpenTabletDriver..."
+        mkdir -p /tmp/OpenTabletDriver && \
         curl -s https://api.github.com/repos/OpenTabletDriver/OpenTabletDriver/releases/latest \
-        | jq -r '.assets | sort_by(.created_at) | .[] | select (.name|test("opentabletdriver.*linux.*binary.*tar.gz$")) | .browser_download_url' \
+        | jq -r '.assets | sort_by(.created_at) | .[] | select (.name|test("opentabletdriver.*linux-x64_binary.*tar.gz$")) | .browser_download_url' \
         | wget -qi - -O /tmp/OpenTabletDriver/opentabletdriver.tar.gz && \
         tar --strip-components=1 -xvzf /tmp/OpenTabletDriver/opentabletdriver.tar.gz -C /tmp/OpenTabletDriver && \
         sudo cp /tmp/OpenTabletDriver/etc/udev/rules.d/70-opentabletdriver.rules /etc/udev/rules.d/71-opentabletdriver.rules && \
@@ -996,9 +1185,12 @@ opentabletdriver ACTION="":
     }
     uninstall_opentabletdriver() {
         echo "Uninstalling OpenTabletDriver..."
-        sudo -A rm /etc/udev/rules.d/71-opentabletdriver.rules && \
+        sudo rm -f /etc/udev/rules.d/71-opentabletdriver.rules && \
+        sudo udevadm control --reload && \
+        sudo udevadm trigger && \
         flatpak --system remove -y flathub net.opentabletdriver.OpenTabletDriver && \
         systemctl disable --user --now opentabletdriver.service && \
+        rm -f $HOME/.config/systemd/user/opentabletdriver.service && \
         rpm-ostree kargs --delete-if-present=modprobe.blacklist=hid_uclogic --delete-if-present=modprobe.blacklist=wacom
     }
     OPTION="{{ ACTION }}"
