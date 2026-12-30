@@ -1,3 +1,5 @@
+> **Looking for the PS4 version?** Read [Bazzite for PS4](.github/README.md). The text below is the original Bazzite README.
+
 <p align="center" >
   <a href="https://bazzite.gg/" >
     <picture>
