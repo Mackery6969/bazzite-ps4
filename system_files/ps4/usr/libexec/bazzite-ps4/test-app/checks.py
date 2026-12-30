@@ -382,9 +382,11 @@ def check_wifi():
 
 
 def registry_reachable():
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         with socket.create_connection(("ghcr.io", 443), timeout=8) as raw:
-            with ssl.create_default_context().wrap_socket(raw, server_hostname="ghcr.io"):
+            with context.wrap_socket(raw, server_hostname="ghcr.io"):
                 return True
     except OSError:
         return False
