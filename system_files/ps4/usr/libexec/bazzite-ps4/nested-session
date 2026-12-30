@@ -10,6 +10,8 @@ LIBEXEC=/usr/libexec/bazzite-ps4
 
 host_display="${WAYLAND_DISPLAY:?must be started by a Wayland compositor}"
 unset WAYLAND_DISPLAY
+# Only for the KWin around us, see game-session
+XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS#/usr/share/bazzite-ps4/xdg:}"
 
 cleanup() {
     systemctl --user unset-environment GAMESCOPE_BIN BAZZITE_PS4_HOST_DISPLAY
