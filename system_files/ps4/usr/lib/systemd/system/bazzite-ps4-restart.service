@@ -1,0 +1,29 @@
+# A real restart on a PS4 ends in the PS4's own system, and getting back takes
+# the jailbreak and the Linux payload. So a restart keeps the running kernel and
+# starts everything else again, from the newest deployment (soft-reboot).
+#
+# Wanted by reboot.target, so it covers every restart: Steam's menu, Plasma,
+# "systemctl reboot" and updates. SuccessAction fires before
+# systemd-reboot.service gets its turn. If this fails, or bazzite-ps4-full-restart
+# was used, that service restarts the console as usual.
+[Unit]
+Description=Restart into Bazzite without leaving Linux
+DefaultDependencies=no
+ConditionPathExists=/run/bazzite-ps4/cmdline
+ConditionPathExists=!/run/bazzite-ps4/full-restart
+Requires=shutdown.target umount.target final.target
+# ostree-finalize-staged writes a pending update to disk when it is stopped
+After=shutdown.target umount.target final.target ostree-finalize-staged.service
+Before=systemd-reboot.service systemd-soft-reboot.service
+SuccessAction=soft-reboot-force
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/bazzite-ps4/next-root
+TimeoutStartSec=60
+# journald is gone by now; the next start reads this from the kernel log
+StandardOutput=kmsg+console
+StandardError=kmsg+console
+
+[Install]
+WantedBy=reboot.target soft-reboot.target
