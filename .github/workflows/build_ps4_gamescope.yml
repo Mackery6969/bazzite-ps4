@@ -142,8 +142,32 @@ jobs:
           path: rpms/*.rpm
           if-no-files-found: error
 
+  # The packages need each other in exact versions, in both architectures
+  install:
+    needs: rpms
+    runs-on: ubuntu-24.04
+    container:
+      image: registry.fedoraproject.org/fedora:44
+    steps:
+      - name: Download RPMs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: rpms-*
+          path: rpms
+          merge-multiple: true
+
+      - name: Install the packages the image installs
+        run: |
+          dnf -y install --nogpgcheck \
+            --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
+            terra-release-extras
+          dnf -y install --nogpgcheck rpms/terra-gamescope.x86_64.rpm \
+            rpms/terra-gamescope-libs.x86_64.rpm rpms/terra-gamescope-libs.i686.rpm
+          rpm -q --queryformat '%{RELEASE}\n' terra-gamescope.x86_64 | grep '\.ps4'
+          grep -qa GAMESCOPE_FORCE_LEGACY_KMS /usr/bin/gamescope
+
   release:
-    needs: [srpm, rpms]
+    needs: [srpm, rpms, install]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/ps4'
     runs-on: ubuntu-24.04
     permissions:

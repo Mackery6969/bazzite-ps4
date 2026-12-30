@@ -48,6 +48,10 @@ sed -i \
     -e 's/^%git_clone .*/%setup -q -T -b 900 -n gamescope/' \
     "${SPEC}"
 
+# Terra's build macros define this one, Fedora's don't. Without it the packages
+# would require the literal text "%{evr}" and could not be installed.
+sed -i '1i %define evr %{?epoch:%{epoch}:}%{version}-%{release}' "${SPEC}"
+
 sed -i -E 's/^(Release:[[:space:]]*[0-9.]+)%\{\?dist\}/\1.ps4%{?dist}/' "${SPEC}"
 grep -q '^Release:.*\.ps4%{?dist}' "${SPEC}" || { echo "could not tag Release in terra-gamescope.spec" >&2; exit 1; }
 
