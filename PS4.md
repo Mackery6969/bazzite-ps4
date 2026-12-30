@@ -93,6 +93,11 @@ image keeps file capabilities (gamescope, newuidmap) that the stock installer's
 busybox `tar` would drop. If you preconfigured WiFi, the image contains that
 password, so don't share it.
 
+GattoDev's initramfs-ps4 is no longer on GitHub, so the download in
+`build-ps4-initramfs` fails. Give it an `initramfs.cpio.gz` you already have
+instead, for example the one in `/data/linux/boot` on the PS4:
+`just build-ps4-initramfs new.cpio.gz old.cpio.gz`.
+
 Over FTP (GoldHEN, port 2121):
 
 1. `/data/linux/boot/`: keep your `bzImage`; rename the old

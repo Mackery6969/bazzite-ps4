@@ -1,0 +1,33 @@
+# Sourced by initramfs-ps4's init (never `exit` here).
+#
+# Replaces initramfs-ps4's own 0-fsck. That one unmounts /newroot, checks the
+# device it was mounted from and mounts that device again. For linux.img the
+# device is a loop device, which the kernel detaches from the image as soon as
+# it is unmounted, so the check and the second mount have nothing to work on and
+# the boot stops before Bazzite starts. Check the image file itself instead.
+
+bazzite_src="$(awk '$2 == "/newroot" { dev = $1 } END { print dev }' /proc/mounts)"
+case "${bazzite_src}" in
+    /dev/loop*)
+        bazzite_src="$(cat "/sys/block/${bazzite_src#/dev/}/loop/backing_file" 2>/dev/null)"
+        ;;
+esac
+
+if [ -z "${bazzite_src}" ] || [ ! -e "${bazzite_src}" ]; then
+    ewarn "Could not tell what /newroot was mounted from; skipping the filesystem check."
+elif ! umount /newroot; then
+    ewarn "/newroot is busy; skipping the filesystem check."
+else
+    einfo "Checking ${bazzite_src} for errors ..."
+    # No -f: a clean filesystem is not worth a full scan on every boot
+    e2fsck -y "${bazzite_src}"
+    # 1 means errors were found and fixed
+    [ "$?" -le 1 ] || ewarn "e2fsck could not fix everything; trying to boot anyway."
+
+    if ! mount "${bazzite_src}" /newroot; then
+        eerror "Could not mount ${bazzite_src} again after checking it."
+        eerror "Mount it on /newroot by hand, then leave this shell to continue."
+        rescueshell
+    fi
+fi
+unset bazzite_src
