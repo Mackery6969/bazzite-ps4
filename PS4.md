@@ -39,7 +39,9 @@ partition, so updates to it ship like any other change.
 | Mesa rebuilt with the Liverpool/Gladius patch (x86_64 + i686), from this repo's `mesa-*` releases | radeonsi and RADV don't know the PS4 GPU otherwise |
 | Game Mode runs gamescope inside KWin when the kernel has no atomic modesetting | gamescope can't drive the PS4's HDMI output itself, which otherwise means a black screen |
 | `image-name` is `bazzite-deck-ps4` | Bazzite's setup scripts remove autologin on images without `deck` in the name |
-| `bluetooth.disable_ertm=1` ships as a default kernel argument | Bazzite's first-boot setup would otherwise add it and reboot out of Linux |
+| `bluetooth.disable_ertm=1` ships as a default kernel argument, and `tmpfiles.d` applies the setting | Bazzite's first-boot setup would otherwise add the argument and reboot out of Linux; arguments from the image never reach the PS4's kernel |
+| `runcon` removed from Bazzite's `os-update` | PS4 kernels have no SELinux, so Game Mode's update button did nothing |
+| `uupd.timer` enabled | daily automatic updates, which bazzite-deck leaves off |
 | PS4 entries in `amdgpu.ids` | GPU name |
 | composefs off (`prepare-root.conf`) | PS4 kernels have no EROFS or fs-verity |
 | (SELinux stays configured but is inactive) | PS4 kernels are built without LSMs; keeping the policy lets bootc label files when installing from an SELinux host |
@@ -150,9 +152,14 @@ installs the shim. Both initramfs builds boot a `psxitarch` USB partition.
 
 ## Updating
 
-Normal Bazzite updates work: the Game Mode update button, `ujust update` or
-`sudo bootc upgrade`. Reboot (back through the payload) to switch to the new
-deployment. `sudo bootc rollback` swaps back to the previous one.
+Bazzite updates itself once a day in the background, or at the next start if
+the PS4 was off (`uupd.timer`). The Game Mode update button, the Bazzite Updater
+app, `ujust update` and `sudo bootc upgrade` update it right away. Restart (back
+through the payload) to switch to the new version. `sudo bootc rollback` swaps
+back to the previous one.
+
+The kernel and initramfs in `/data/linux/boot` are not part of the image and
+don't update with it.
 
 ## CI
 

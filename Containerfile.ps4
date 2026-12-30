@@ -76,6 +76,10 @@ RUN --mount=type=cache,dst=/var/cache \
 # image-name keeps "deck" in it because Bazzite's scripts look for that. Without
 # it bazzite-hardware-setup deletes the autologin config on every boot and skips
 # the Deck image setup. Updates follow image-ref, not image-name.
+#
+# PS4 kernels have no SELinux, where runcon refuses to run anything. os-update
+# uses it for Game Mode's update button and hides the failure from Steam.
+# bazzite-deck leaves updating to that button; uupd.timer also does it daily.
 RUN --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/cache/libdnf5 \
     --mount=type=cache,dst=/var/log \
@@ -94,6 +98,9 @@ RUN --mount=type=cache,dst=/var/cache \
     echo "manual" > /etc/tuned/profile_mode && \
     mv /usr/bin/gamescope-session-plus /usr/libexec/bazzite-ps4/gamescope-session-plus && \
     install -m 0755 /usr/libexec/bazzite-ps4/game-session /usr/bin/gamescope-session-plus && \
+    sed -i 's/runcon system_u:unconfined_r:unconfined_t:s0/env/' /usr/libexec/ogc/os-update && \
+    ! grep -q 'runcon' /usr/libexec/ogc/os-update && \
+    grep -q '^ *env \\$' /usr/libexec/ogc/os-update && \
     grep -q '^Exec=.*startplasma-wayland' /usr/share/wayland-sessions/plasma.desktop && \
     grep -q 'GAMESCOPE_BIN' /usr/share/gamescope-session-plus/gamescope-session-plus && \
     /ctx/ps4-check-options /usr/bin/kwin_wayland no-lockscreen no-global-shortcuts no-kactivities exit-with-session && \
@@ -122,6 +129,7 @@ RUN --mount=type=cache,dst=/var/cache \
     systemctl enable bazzite-ps4-sync-init.service && \
     systemctl enable bazzite-ps4-growfs.service && \
     systemctl enable ps4fc.service && \
+    systemctl enable uupd.timer && \
     /ctx/cleanup
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
