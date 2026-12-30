@@ -41,7 +41,7 @@ partition, so updates to it ship like any other change.
 | `image-name` is `bazzite-deck-ps4` | Bazzite's setup scripts remove autologin on images without `deck` in the name |
 | `bluetooth.disable_ertm=1` ships as a default kernel argument, and `tmpfiles.d` applies the setting | Bazzite's first-boot setup would otherwise add the argument and reboot out of Linux; arguments from the image never reach the PS4's kernel |
 | `runcon` removed from Bazzite's `os-update` | PS4 kernels have no SELinux, so Game Mode's update button did nothing |
-| `bazzite-ps4-menu-key` service | opens the Steam menu with a tap of the Windows key, or with the home button of controllers that send it as a keyboard "home page" key (GameSir over Bluetooth) |
+| `bazzite-ps4-menu-key` service | opens the Steam menu with a tap of the Windows key, and turns the home button of controllers that send it as a keyboard "home page" key (GameSir over Bluetooth) into a real guide button |
 | Mouse cursor hides after 3 seconds in Game Mode | KWin's own cursor stayed on screen while using a controller |
 | `steamos-manager` gets a stand-in for tracefs | PS4 kernels have no tracing; without it the service exits, and "Switch to Desktop" goes with it |
 | `cardwire` replaced by a small script, `cardwired` off | it needs a kernel feature PS4 kernels don't have, and Game Mode starts Steam through it |
