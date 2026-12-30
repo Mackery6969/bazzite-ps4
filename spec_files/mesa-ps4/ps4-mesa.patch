@@ -2,6 +2,10 @@ PS4 Liverpool/Gladius (GCN 1.1) support for radeonsi and RADV.
 From https://github.com/DionKill/ps4-video-archlinux (mesa-ps4/ps4-mesa.patch),
 based on centi07/arch-ps4-aur. Applies on top of Terra's Mesa patches.
 
+The aco change is ours: FLAT memory instructions hang the Liverpool GPU (every
+compute shader that writes through a 64-bit address timed out, which froze
+DXVK games), so global memory access uses MUBUF addr64 there, as on GFX6.
+
 diff --git a/include/pci_ids/radeonsi_pci_ids.h b/include/pci_ids/radeonsi_pci_ids.h
 index 8c4567e8483..49f8ae7513d 100644
 --- a/include/pci_ids/radeonsi_pci_ids.h
@@ -196,3 +200,57 @@ index 8a3302df684..d8331abebde 100644
      CHIP_KAVERI,
      CHIP_KABINI,
      CHIP_HAWAII,
+diff --git a/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp b/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
+--- a/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
++++ b/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
+@@ -798,7 +798,11 @@ lower_global_address(isel_context* ctx, Builder& bld, uint32_t payload_size, uin
+          offset_src = nullptr;
+       }
+ 
+-      if (bld.program->gfx_level >= GFX7 && address.type() == RegType::vgpr)
++      /* FLAT instructions hang the PS4 GPUs. They are GFX7, so MUBUF addr64 still works. */
++      const bool broken_flat =
++         ctx->options->family == CHIP_LIVERPOOL || ctx->options->family == CHIP_GLADIUS;
++
++      if (bld.program->gfx_level >= GFX7 && address.type() == RegType::vgpr && !broken_flat)
+          format = Format::FLAT;
+    }
+ 
+@@ -832,8 +836,8 @@ lower_global_address(isel_context* ctx, Builder& bld, uint32_t payload_size, uin
+       if (offset.id() && (address.type() == RegType::vgpr
+                              ? offset.type() != RegType::sgpr
+                              : add_might_overflow(ctx, offset_src, const_offset + payload_size))) {
+-         if (offset.type() == RegType::vgpr && bld.program->gfx_level > GFX6) {
+-            assert(address.type() == RegType::sgpr);
++         if (address.type() == RegType::sgpr && offset.type() == RegType::vgpr &&
++             bld.program->gfx_level > GFX6) {
+             address = add64_const64(bld, address, const_offset);
+             const_offset = 0;
+          } else {
+@@ -919,7 +923,7 @@ global_load_callback(Builder& bld, const LoadEmitInfo& info, unsigned bytes_need
+    RegClass rc = RegClass::get(RegType::vgpr, bytes_size);
+    Temp val = rc == info.dst.regClass() ? info.dst : bld.tmp(rc);
+    if (format == Format::MUBUF) {
+-      assert(bld.program->gfx_level == GFX6 || addr.type() != RegType::vgpr);
++      assert(bld.program->gfx_level <= GFX7 || addr.type() != RegType::vgpr);
+ 
+       aco_ptr<Instruction> mubuf{
+          create_instruction(mubuf_op, Format::MUBUF, 3 + 2 * info.disable_wqm, 1)};
+@@ -2506,7 +2510,7 @@ visit_store_global(isel_context* ctx, nir_intrinsic_instr* instr)
+          init_disable_wqm(bld, flat->flatlike(), true);
+          ctx->block->instructions.emplace_back(std::move(flat));
+       } else {
+-         assert(ctx->options->gfx_level == GFX6 || write_address.type() != RegType::vgpr);
++         assert(ctx->options->gfx_level <= GFX7 || write_address.type() != RegType::vgpr);
+ 
+          aco_opcode op = get_buffer_store_op(write_datas[i].bytes());
+ 
+@@ -2649,7 +2653,7 @@ visit_global_atomic(isel_context* ctx, nir_intrinsic_instr* instr)
+       init_disable_wqm(bld, flat->flatlike(), true);
+       ctx->block->instructions.emplace_back(std::move(flat));
+    } else {
+-      assert(ctx->options->gfx_level == GFX6 || addr.type() != RegType::vgpr);
++      assert(ctx->options->gfx_level <= GFX7 || addr.type() != RegType::vgpr);
+ 
+       UNUSED aco_opcode image_op;
+       translate_buffer_image_atomic_op(nir_op, &op32, &op64, &image_op);

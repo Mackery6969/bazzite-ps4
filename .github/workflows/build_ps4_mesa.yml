@@ -59,8 +59,9 @@ jobs:
           echo "Terra ships ${evr}, release tag ${tag}"
           echo "evr=${evr}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          # A push means the patch or this workflow changed, so rebuild the same version
           if gh release view "${tag}" --repo "${{ github.repository }}" >/dev/null 2>&1 \
-              && [[ "${{ inputs.force }}" != "true" ]]; then
+              && [[ "${{ inputs.force }}" != "true" && "${{ github.event_name }}" != "push" ]]; then
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
             echo "build=true" >> "$GITHUB_OUTPUT"

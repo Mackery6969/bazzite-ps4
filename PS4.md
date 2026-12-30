@@ -36,7 +36,7 @@ partition, so updates to it ship like any other change.
 
 | Change | Why |
 | --- | --- |
-| Mesa rebuilt with the Liverpool/Gladius patch (x86_64 + i686), from this repo's `mesa-*` releases | radeonsi and RADV don't know the PS4 GPU otherwise |
+| Mesa rebuilt with the Liverpool/Gladius patch (x86_64 + i686), from this repo's `mesa-*` releases | radeonsi and RADV don't know the PS4 GPU otherwise, and its FLAT memory instructions hang, which froze games |
 | Game Mode runs gamescope inside KWin when the kernel has no atomic modesetting | gamescope can't drive the PS4's HDMI output itself, which otherwise means a black screen |
 | `image-name` is `bazzite-deck-ps4` | Bazzite's setup scripts remove autologin on images without `deck` in the name |
 | `bluetooth.disable_ertm=1` ships as a default kernel argument, and `tmpfiles.d` applies the setting | Bazzite's first-boot setup would otherwise add the argument and reboot out of Linux; arguments from the image never reach the PS4's kernel |
