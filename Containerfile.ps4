@@ -20,6 +20,12 @@ RUN dnf5 -y install gcc git && \
         /src/ps4fancontrol.c && \
     gcc -O2 -o /ps4fancontrol /src/ps4fancontrol.c
 
+# GPU half of the test app (bazzite-ps4-test)
+FROM registry.fedoraproject.org/fedora:44 AS ps4testapp
+RUN dnf5 -y install gcc glslang pkgconf-pkg-config 'pkgconfig(sdl2)' 'pkgconfig(vulkan)'
+COPY ps4_test_app /src
+RUN /src/build.sh /gpu-test
+
 FROM ${BASE_IMAGE} AS bazzite-ps4
 
 ARG IMAGE_NAME="${IMAGE_NAME:-bazzite-ps4}"
@@ -31,6 +37,7 @@ ARG PS4_SKIP_MESA="${PS4_SKIP_MESA:-}"
 
 COPY system_files/ps4/ /
 COPY --from=ps4fancontrol /ps4fancontrol /usr/bin/ps4fancontrol
+COPY --from=ps4testapp /gpu-test /usr/libexec/bazzite-ps4/test-app/gpu-test
 
 # Swap Mesa (x86_64 + i686) for the newest Liverpool/Gladius patched build of
 # Terra's Mesa, published as mesa-* releases by build_ps4_mesa.yml. Terra only
@@ -85,7 +92,7 @@ RUN --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=tmpfs,dst=/tmp \
-    dnf5 -y install busybox && \
+    dnf5 -y install busybox python3-evdev && \
     printf '%s\n' \
         '9920,	00,	AMD Liverpool (PlayStation 4)' \
         '9922,	00,	AMD Liverpool (PlayStation 4)' \
@@ -132,7 +139,21 @@ RUN --mount=type=cache,dst=/var/cache \
     systemctl enable bazzite-ps4-growfs.service && \
     systemctl enable bazzite-ps4-restart.service && \
     systemctl enable ps4fc.service && \
+    systemctl enable bazzite-ps4-menu-key.service && \
     systemctl enable uupd.timer && \
+    /ctx/cleanup
+
+# Test app. Its self-test draws a screen without a display and starts the GPU
+# program, so a missing library fails the build instead of the app.
+RUN --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/cache/libdnf5 \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=tmpfs,dst=/tmp \
+    dnf5 -y install python3-pygame python3-qrcode && \
+    test -x /usr/bin/steamos-add-to-steam && \
+    HOME=/tmp PYTHONDONTWRITEBYTECODE=1 /usr/bin/bazzite-ps4-test --self-test && \
+    systemctl --global enable bazzite-ps4-test-shortcut.service && \
     /ctx/cleanup
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \

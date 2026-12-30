@@ -1,0 +1,41 @@
+#!/usr/bin/bash
+# Put the test app into the Steam library once, so that Game Mode can start it.
+# Steam has to be running and logged in. If the user removes the entry later, it
+# stays away.
+
+set -uo pipefail
+
+DESKTOP_FILE=/usr/share/applications/bazzite-ps4-test.desktop
+STEAM_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/Steam"
+DONE_FILE="${XDG_STATE_HOME:-${HOME}/.local/state}/bazzite-ps4-test/shortcut-added"
+
+in_library() {
+    grep -qs bazzite-ps4-test "${STEAM_DIR}"/userdata/*/config/shortcuts.vdf
+}
+
+done_now() {
+    mkdir -p "${DONE_FILE%/*}" && touch "${DONE_FILE}"
+    exit 0
+}
+
+tries=0
+while :; do
+    in_library && done_now
+    (( tries >= 3 )) && { echo "Steam did not take the shortcut" >&2; exit 1; }
+
+    # Steam only writes this for an account that has logged in
+    if compgen -G "${STEAM_DIR}/userdata/[1-9]*/config/localconfig.vdf" >/dev/null \
+        && pgrep -u "${UID}" -x steamwebhelper >/dev/null \
+        && pid="$(pgrep -u "${UID}" -o -x steam)" \
+        && display="$(tr '\0' '\n' < "/proc/${pid}/environ" | sed -n 's/^DISPLAY=//p')" \
+        && [[ -n "${display}" ]]; then
+        tries=$(( tries + 1 ))
+        DISPLAY="${display}" timeout 60 /usr/bin/steamos-add-to-steam "${DESKTOP_FILE}"
+        # Steam saves the list a little later; asking again too soon adds it twice
+        for _ in {1..12}; do
+            sleep 5
+            in_library && done_now
+        done
+    fi
+    sleep 60
+done

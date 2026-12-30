@@ -11,6 +11,8 @@
 
 LIBEXEC=/usr/libexec/bazzite-ps4
 GAMESCOPE_SESSION="${LIBEXEC}/gamescope-session-plus"
+# KWin settings for this session only, ahead of the desktop's
+KWIN_XDG=/usr/share/bazzite-ps4/xdg
 PLASMA_SESSION=/usr/share/wayland-sessions/plasma.desktop
 
 # Game Mode sessions in a row whose gamescope ran for less than SHORT_SECONDS
@@ -43,6 +45,7 @@ echo "bazzite-ps4: no atomic modesetting; running gamescope inside KWin" >&2
 
 # KWin splits this into words itself; the client name has no spaces
 rm -f "${START_FILE}"
+XDG_CONFIG_DIRS="${KWIN_XDG}:${XDG_CONFIG_DIRS:-/etc/xdg}" \
 kwin_wayland --drm --no-lockscreen --no-global-shortcuts --no-kactivities \
     --exit-with-session "${LIBEXEC}/nested-session ${1:-ogui-steam}" &
 kwin_pid=$!

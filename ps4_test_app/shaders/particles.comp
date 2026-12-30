@@ -1,0 +1,23 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// Moves the particles through a raw 64-bit buffer address, the way DXVK and
+// VKD3D-Proton do. Unfixed PS4 drivers never finish this.
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430) buffer Particles { vec4 p[]; }; // xy position, zw velocity
+
+void main() {
+    Particles data = Particles(pc.particles);
+    uint i = gl_GlobalInvocationID.x;
+    vec4 v = data.p[i];
+    vec2 pull = vec2(0.55 * sin(pc.time * 0.7), 0.45 * sin(pc.time * 1.1)) - v.xy;
+    float dt = min(pc.dt, 0.033);
+    v.zw += pull / (dot(pull, pull) + 0.15) * dt * 0.55;
+    v.zw *= 1.0 - 0.12 * dt;
+    v.xy += v.zw * dt;
+    if (abs(v.x) > 1.0) { v.x = clamp(v.x, -1.0, 1.0); v.z = -v.z; }
+    if (abs(v.y) > 1.0) { v.y = clamp(v.y, -1.0, 1.0); v.w = -v.w; }
+    data.p[i] = v;
+}

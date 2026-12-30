@@ -1,0 +1,151 @@
+#!/usr/bin/python3
+"""Make home buttons and the Windows key open the Steam menu in Game Mode.
+
+Some controllers (GameSir over Bluetooth) send their home button as the
+keyboard key KEY_HOMEPAGE, which Steam ignores. The keyboard half of such a
+controller is taken over: its home key becomes the guide button (BTN_MODE) of
+the controller itself, as on an Xbox controller, and its other keys are passed
+on.
+
+A tap of the Windows key on any keyboard opens the menu as well; holding it or
+using it in a shortcut does not count as a tap. Steam registers Shift+Tab with
+gamescope as its menu shortcut, so that is what this types on a virtual
+keyboard. gamescope keeps it from the game.
+"""
+import os
+import select
+import time
+
+import evdev
+from evdev import ecodes
+
+META = {ecodes.KEY_LEFTMETA, ecodes.KEY_RIGHTMETA}
+HOME = {ecodes.KEY_HOMEPAGE}
+SHORTCUT = (ecodes.KEY_LEFTSHIFT, ecodes.KEY_TAB)
+TAP_SECONDS = 0.5
+RESCAN_SECONDS = 2
+
+
+def in_game_mode():
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                if f.read().startswith("gamescope"):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def identity(dev):
+    """Same for all input devices of one physical device."""
+    return dev.info.vendor, dev.info.product, dev.uniq or dev.phys.split("/")[0]
+
+
+def press_guide(gamepad, value):
+    """Press or release the guide button of a controller, if it has one."""
+    # Writing to an input device makes the kernel report the event as its own
+    try:
+        if ecodes.BTN_MODE not in gamepad.capabilities().get(ecodes.EV_KEY, []):
+            return False
+        if value != 2:
+            gamepad.write(ecodes.EV_KEY, ecodes.BTN_MODE, value)
+            gamepad.syn()
+        return True
+    except OSError:
+        return False
+
+
+def open_menu(keyboard):
+    presses = [(key, 1) for key in SHORTCUT] + [(key, 0) for key in reversed(SHORTCUT)]
+    for key, value in presses:
+        keyboard.write(ecodes.EV_KEY, key, value)
+        keyboard.syn()
+        time.sleep(0.02)
+
+
+def main():
+    # Kept open: a new keyboard takes a few seconds to reach gamescope
+    keyboard = evdev.UInput({ecodes.EV_KEY: list(range(1, 248))}, name="bazzite-ps4 menu key")
+    devices = {}
+    skipped = {keyboard.device.path}
+    gamepads = {}  # identity: gamepad device
+    grabbed = set()
+    last_scan = float("-inf")
+    meta_down = None  # when a lone Windows key went down
+
+    while True:
+        now = time.monotonic()
+        if now - last_scan >= RESCAN_SECONDS:
+            last_scan = now
+            paths = set(evdev.list_devices())
+            skipped &= paths
+            for key in [k for k, pad in gamepads.items() if pad.path not in paths]:
+                gamepads.pop(key).close()
+            for path in paths - devices.keys() - skipped:
+                try:
+                    dev = evdev.InputDevice(path)
+                    keys = set(dev.capabilities().get(ecodes.EV_KEY, []))
+                except OSError:
+                    continue  # still being set up or already gone
+                if keys & (META | HOME):
+                    devices[path] = dev
+                    continue
+                skipped.add(path)
+                if ecodes.BTN_SOUTH in keys:
+                    gamepads[identity(dev)] = dev
+                else:
+                    dev.close()
+            for path, dev in devices.items():
+                if path not in grabbed and identity(dev) in gamepads:
+                    try:
+                        dev.grab()
+                        grabbed.add(path)
+                    except OSError:
+                        pass  # try again at the next scan
+
+        ready = select.select(list(devices.values()), [], [], RESCAN_SECONDS)[0]
+        for dev in ready:
+            try:
+                events = list(dev.read())
+            except OSError:
+                devices.pop(dev.path, None)
+                grabbed.discard(dev.path)
+                # Its gamepad half went with it, and may return at the same path
+                pad = gamepads.pop(identity(dev), None)
+                if pad:
+                    skipped.discard(pad.path)
+                    pad.close()
+                dev.close()
+                continue
+            for event in events:
+                if event.type != ecodes.EV_KEY:
+                    continue
+                if dev.path in grabbed:
+                    if event.code in HOME and press_guide(gamepads[identity(dev)], event.value):
+                        continue
+                    if event.code not in HOME or not in_game_mode():
+                        keyboard.write(ecodes.EV_KEY, event.code, event.value)
+                        keyboard.syn()
+                if event.value == 2:
+                    continue
+                pressed = event.value == 1
+                if event.code in META:
+                    if pressed:
+                        meta_down = time.monotonic()
+                    elif meta_down and time.monotonic() - meta_down <= TAP_SECONDS:
+                        meta_down = None
+                        # On the desktop the Windows key already has a job
+                        if in_game_mode():
+                            open_menu(keyboard)
+                elif event.code in HOME:
+                    # No guide button to press. On release, because gamescope
+                    # ignores a shortcut while another key is held
+                    if not pressed and in_game_mode():
+                        open_menu(keyboard)
+                elif pressed:
+                    meta_down = None
+
+
+if __name__ == "__main__":
+    main()

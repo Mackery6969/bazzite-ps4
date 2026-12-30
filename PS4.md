@@ -41,6 +41,9 @@ partition, so updates to it ship like any other change.
 | `image-name` is `bazzite-deck-ps4` | Bazzite's setup scripts remove autologin on images without `deck` in the name |
 | `bluetooth.disable_ertm=1` ships as a default kernel argument, and `tmpfiles.d` applies the setting | Bazzite's first-boot setup would otherwise add the argument and reboot out of Linux; arguments from the image never reach the PS4's kernel |
 | `runcon` removed from Bazzite's `os-update` | PS4 kernels have no SELinux, so Game Mode's update button did nothing |
+| `bazzite-ps4-menu-key` service | opens the Steam menu with a tap of the Windows key, and turns the home button of controllers that send it as a keyboard "home page" key (GameSir over Bluetooth) into a real guide button |
+| Mouse cursor hides after 3 seconds in Game Mode | KWin's own cursor stayed on screen while using a controller |
+| `steamos-manager` gets a stand-in for tracefs | PS4 kernels have no tracing; without it the service exits, and "Switch to Desktop" goes with it |
 | `cardwire` replaced by a small script, `cardwired` off | it needs a kernel feature PS4 kernels don't have, and Game Mode starts Steam through it |
 | `uupd.timer` enabled | daily automatic updates, which bazzite-deck leaves off |
 | PS4 entries in `amdgpu.ids` | GPU name |
@@ -52,6 +55,7 @@ partition, so updates to it ship like any other change.
 | restarts keep the running kernel (`bazzite-ps4-restart.service`) | a real restart leaves Linux for the PS4's own system |
 | greenboot and bootupd units disabled | they drive GRUB, which the PS4 does not use |
 | first boot creates `bazzite` / `ps4linux` (UID 1000) | no installer on the console; Game Mode autologin uses UID 1000 |
+| `bazzite-ps4-test` | checks the console and makes a report to share |
 | first boot grows the root filesystem | internal installs start from a minimal image |
 
 ## Kernel
@@ -178,6 +182,29 @@ doesn't load a new `bzImage`. For those, or to go back to the PS4's own system,
 shut down, or run `sudo bazzite-ps4-full-restart`.
 
 `tests/ps4-restart/run.sh` checks this on the real image without a PS4.
+
+## Checking a console
+
+**Bazzite PS4 Test** is in the Steam library (Non-Steam) a few minutes after
+the first Steam login. It works with a controller:
+
+- **Check everything** tests the TV, services, storage, Wi-Fi, updates,
+  Bluetooth, controllers, USB, CPU, sound and GPU, and ends with a report.
+- **Shader scenes** shows pixel shaders, compute shaders and textured 3D with
+  FPS, GPU time and CPU use on screen.
+- **CPU and GPU use**, **Controllers** and **Sound** are for a closer look.
+
+The report leaves out network names, passwords, keys, addresses and the user
+name. Scan its QR code to copy it to a phone, or read
+`~/.local/state/bazzite-ps4-test/report.txt`. Over SSH,
+`bazzite-ps4-test --report` runs the checks that need no TV.
+
+The GPU tests run in their own program and the riskiest come last. One of them
+uses 64-bit buffer addresses, which froze the GPU with older PS4 drivers. If a
+test takes the console down, the app names it at the next start.
+
+Sources: `ps4_test_app/` (Vulkan program and shaders) and
+`system_files/ps4/usr/libexec/bazzite-ps4/test-app/` (the rest).
 
 ## CI
 

@@ -1,0 +1,9 @@
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) buffer Data { uint d[]; };
+shared uint s[64];
+void main() {
+    s[gl_LocalInvocationIndex] = d[gl_GlobalInvocationID.x];
+    barrier();
+    d[gl_GlobalInvocationID.x + 4096] = s[63 - gl_LocalInvocationIndex] + 7u;
+}
