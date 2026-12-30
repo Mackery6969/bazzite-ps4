@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Used by Containerfile.ps4. Upstream now has its own version in build_files/tools/ghcurl,
+# which is written for its full build; this one stays so the PS4 image doesn't change.
 set -euo pipefail
 
 # Check for GITHUB_TOKEN in /run/secrets/GITHUB_TOKEN (Podman secret mount)

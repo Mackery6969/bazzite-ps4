@@ -32,6 +32,24 @@ screens:
   - title: "Install Applications"
     description: "Get and configure software"
     actions:
+      - id: "amethyst-mod-manager"
+        title: "Amethyst Mod Manager"
+        description: "A powerful MO2-like mod manager which supports many games."
+        default: false
+        status_script: "ujust install-amethyst-mod-manager status"
+        options:
+          - id: "install"
+            label: "Install Amethyst Mod Manager"
+            script: 'ujust install-amethyst-mod-manager install; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
+          - id: "install-beta"
+            label: "Install AMM (Beta)"
+            script: 'ujust install-amethyst-mod-manager install-beta; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
+          - id: "add-to-steam"
+            label: "Add AMM to Steam and make it available in Gaming Mode"
+            script: "ujust install-amethyst-mod-manager add-to-steam"
+          - id: "uninstall"
+            label: "Uninstall AMM and remove its Flatpak remote"
+            script: 'ujust install-amethyst-mod-manager uninstall; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
       - id: "android-platform-tools"
         title: "Android Platform Tools"
         description: "Command-line tools for interfacing with the Android operating system — intalled using Brew."
@@ -269,6 +287,18 @@ screens:
           - id: "uninstall"
             label: "Uninstall SteamCMD"
             script: "ujust get-steamcmd uninstall"
+      - id: "punktfunk"
+        title: "Punktfunk"
+        description: "Self-hosted, fully featured game streaming app. Includes support for Pyrowave, VRR, custom scripting, full compatibility with game mode, companion apps for PC and Phones, Virtual Displays, and fully self contained updates."
+        default: false
+        status_script: "ujust install-punktfunk status"
+        options:
+          - id: "install"
+            label: "Install"
+            script: "yad --info --title=\"Info\" --image=dialog-information --text \"Once installed Punktfunk can be updated/managed from its web interface, which can be accessed anytime from your system tray.\" --button=\"Got it\"!gtk-ok! && ujust install-punktfunk"
+          - id: "uninstall"
+            label: "Uninstall"
+            script: "ujust uninstall-punktfunk"
       - id: "sunshine"
         title: "Sunshine"
         description: "Self-hosted video game streaming host for Moonlight. Desktop users are encouraged to use the Flatpak version, while Deck users may wish to choose Sunshine - Brew to enable streaming from game mode."
@@ -308,7 +338,7 @@ screens:
         script: 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)" && brew trust ublue-os/tap && brew tap ublue-os/tap && brew install --cask vscodium-linux'
       - id: "waydroid"
         title: "Waydroid"
-        description: "Android system in a container, for app compatibility on Linux. Incompatible with NVIDIA drivers."
+        description: "Android system in a container, for app compatibility on Linux."
         default: false
         options:
           - id: "init"
@@ -473,6 +503,10 @@ screens:
         description: "Detect if you are on an ‘unverified’ image of Bazzite and then, if applicable, move you to a signed one."
         default: false
         script: 'ujust verify-image; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
+      - id: "check-anticheat"
+        title: "Check Anti-Cheat"
+        description: "Use our built in tool to check your systems readiness to play EACv2 games on Bazzite."
+        script: 'ujust check-anticheat; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
       - id: "wake-on-lan"
         title: "Enable Wake-on-LAN functionality"
         description: "Toggle ‘magic packet’ detection for your LAN adapter, allowing remote powering on of your device."
@@ -628,6 +662,18 @@ screens:
           - id: "disable"
             label: "Disable OpenGamepadUI Overlay"
             script: "ujust configure-opengamepadui disable"
+      - id: "htpc-auto-hdr"
+        title: "HTPC Auto-HDR Switching"
+        description: "Enable Automatic HDR Switching on your HTPC"
+        default: false
+        status_script: "ujust configure-htpc-auto-hdr status"
+        options:
+          - id: "enable"
+            label: "Enable"
+            script: "yad --question --title=\"Automatic HDR Switching\" --image=dialog-warning --text=\"Enable automatic HDR switching in Steam Gaming Mode?\n\nTested on AMD discrete GPUs. Intended for HTPCs and external displays only. Internal handheld/laptop displays may experience regressions.\n\nSteam's HDR toggle may not function as expected, and some displays may briefly blank during HDR transitions.\" --button=\"Cancel:1\" --button=\"Enable:0\" && ujust configure-htpc-auto-hdr enable"
+          - id: "disable"
+            label: "Disable"
+            script: "ujust configure-htpc-auto-hdr disable"
       - id: "steam-icons"
         title: "Clean Steam desktop icons automatically"
         description: "Enable a login script to remove icons generated by Steam from your desktop — useful when installing games via Game Mode."
@@ -684,28 +730,33 @@ screens:
           - id: "disable"
             label: "Disable Autoupgrading DLSS"
             script: "ujust global-dlss disable"
-      - id: "global-fsr4-rdna3"
-        title: "Enable globally upgrading FSR3.1+ to FSR4 — for RDNA3 graphics cards"
-        description: "Toggle upscaling autoupgrades, specific to the RDNA3 architecture (e.g. 7000 series). Requires a custom edition of Proton with this feature."
-        default: false
-        options:
-          - id: "enable"
-            label: "Enable Autoupgrading FSR (RDNA3)"
-            script: "ujust global-fsr4-rdna3 enable"
-          - id: "disable"
-            label: "Disable Autoupgrading FSR (RDNA3)"
-            script: "ujust global-fsr4-rdna3 disable"
       - id: "global-fsr4"
-        title: "Enable globally upgrading FSR3.1+ to FSR4 — for RDNA4 graphics cards"
-        description: "Toggle automated version upgrades for upscaling. Requires Proton 10 or above, Proton-GE 10-25+ or another edition with this feature."
+        title: "Configure FSR 4 Upscaling"
+        description: "Set up global FSR 4 upscaling for compatible Proton games. Install FSR 4.1.2 from an AMD driver download, and specify which FSR model to us on your hardware. Configure frame generation separately for each game."
         default: false
+        status_script: "ujust global-fsr4 status portal"
         options:
+          - id: "setup"
+            label: "Set Up FSR 4 (Guided)"
+            script: 'ujust global-fsr4; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
+          - id: "extract"
+            label: "Install FSR 4.1.2 Provider"
+            script: 'ujust global-fsr4 extract; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
           - id: "enable"
-            label: "Enable Autoupgrading FSR"
-            script: "ujust global-fsr4 enable"
+            label: "Enable Installed Provider for Proton Games"
+            script: 'ujust global-fsr4 enable-local; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
+          - id: "enable-manifest"
+            label: "Let Proton Manage the Provider"
+            script: 'ujust global-fsr4 enable-manifest; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
+          - id: "select-model"
+            label: "Choose or Change Upscaling Model"
+            script: 'ujust global-fsr4 select-model; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
+          - id: "flatpak-permissions"
+            label: "Allow Flatpak Launchers to Read Provider"
+            script: 'ujust global-fsr4 flatpak-permissions; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
           - id: "disable"
-            label: "Disable Autoupgrading FSR"
-            script: "ujust global-fsr4 disable"
+            label: "Remove Global FSR 4 Overrides"
+            script: 'ujust global-fsr4 disable; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
       - id: "configure-amd-hdmi21"
         title: "Enable HDMI 2.1 for AMD graphics cards"
         description: "Set a kernel argument for booting AMD graphics with additional functionality. Currently, this may induce flickering and/or signal instability to some displays."
@@ -770,6 +821,18 @@ screens:
           - id: "disable"
             label: "Remove Virtual Headphone Surround"
             script: 'ujust setup-virtual-surround disable; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
+      - id: "ac3-surround"
+        title: "Setup Dolby Digital 5.1 (AC3) over HDMI"
+        description: "Encode all audio as AC3 for TVs and AV receivers that only accept stereo PCM over HDMI ARC/eARC."
+        default: false
+        status_script: "ujust setup-ac3-surround status"
+        options:
+          - id: "enable"
+            label: "Enable AC3 5.1 Surround"
+            script: 'ujust setup-ac3-surround enable; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
+          - id: "disable"
+            label: "Disable AC3 5.1 Surround"
+            script: 'ujust setup-ac3-surround disable; status=$?; echo; echo "Press Enter to close..."; read -r _; exit $status'
       - id: "virtualization"
         title: "Setup virtualization"
         description: "Manage host virtualization support for virt-manager."
@@ -853,11 +916,6 @@ screens:
         description: "Send «kill» signal to processes pertaining to Wine/Proton. May be useful if a task seems to be stuck."
         default: false
         script: "ujust fix-proton-hang"
-      - id: "fix-gmod"
-        title: "Patch 64-bit beta version for Garry's Mod"
-        description: "Fix over many issues with the native 64-bit Linux version of Garry's Mod through a third-party patch."
-        default: false
-        script: "ujust fix-gmod"
       - id: "fix-reset-steam"
         title: "Reset Steam installation"
         description: "Remove local Steam files and reacquire them fresh from Valve servers. Will not delete game or save files!"
@@ -953,5 +1011,3 @@ screens:
         description: "Use the current parameters to generate a new GRUB configuration file. This will probe again for a Windows installation to appear as a boot option."
         default: false
         script: "ujust regenerate-grub"
-
-        

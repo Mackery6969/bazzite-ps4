@@ -1,4 +1,6 @@
 #!/usr/bin/bash
+# Used by Containerfile.ps4. Upstream now has its own version in build_files/finalize.sh,
+# which is written for its full build; this one stays so the PS4 image doesn't change.
 
 set -eoux pipefail
 

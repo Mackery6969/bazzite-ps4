@@ -48,7 +48,7 @@ jobs:
 
       - uses: Zeglius/ghcr-oci-retagger@1e08f1dac27d25efe1377d9a35f133731bf3d986
         env:
-          ver: "43"
+          ver: "45"
         with:
           GITHUB_TOKEN: ${{ github.token }}
           PREFIX: ghcr.io/${{ steps.repo_owner_case.outputs.lowercase }}/
@@ -63,3 +63,7 @@ jobs:
             bazzite-gnome-nvidia-open:${{ inputs.old_tag }}         => bazzite-gnome-nvidia-open:latest,stable,${{ env.ver }}
             bazzite-nvidia:${{ inputs.old_tag }}                    => bazzite-nvidia:latest,stable,${{ env.ver }}
             bazzite-nvidia-open:${{ inputs.old_tag }}               => bazzite-nvidia-open:latest,stable,${{ env.ver }}
+            bazzite-dx:${{ inputs.old_tag }}                       => bazzite-dx:latest,stable,${{ env.ver }}
+            bazzite-dx-gnome:${{ inputs.old_tag }}                 => bazzite-dx-gnome:latest,stable,${{ env.ver }}
+            bazzite-dx-nvidia:${{ inputs.old_tag }}                => bazzite-dx-nvidia:latest,stable,${{ env.ver }}
+            bazzite-dx-nvidia-gnome:${{ inputs.old_tag }}          => bazzite-dx-nvidia-gnome:latest,stable,${{ env.ver }}
