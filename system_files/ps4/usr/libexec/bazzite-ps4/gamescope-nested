@@ -17,5 +17,8 @@ for connector in /sys/class/drm/card*-*; do
     fi
 done
 
+# For game-session, to tell how long gamescope ran
+touch "/tmp/bazzite-ps4-gamescope-start-${UID}"
+
 WAYLAND_DISPLAY="${BAZZITE_PS4_HOST_DISPLAY}" \
     exec "${GAMESCOPE}" --backend wayland --fullscreen "${size[@]}" "$@"

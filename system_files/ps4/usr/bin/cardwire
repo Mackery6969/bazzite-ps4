@@ -1,0 +1,13 @@
+#!/usr/bin/bash
+# Stands in for Bazzite's cardwire, which picks a GPU for an app. Its daemon
+# needs BPF LSM, which PS4 kernels don't have, and without the daemon
+# "cardwire launch" fails instead of running the app. Game Mode starts Steam
+# through it. The PS4 has one GPU, so just run the app.
+
+if [[ "${1:-}" == launch && $# -gt 1 ]]; then
+    shift
+    exec "$@"
+fi
+
+echo "cardwire is not available on the PS4" >&2
+exit 1
