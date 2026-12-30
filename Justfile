@@ -82,5 +82,5 @@ build-ps4-image output="bazzite-ps4.ext4.xz" image="ghcr.io/mackery6969/bazzite-
     @{{ project_root }}/just_scripts/build-ps4-image.sh {{ output }} {{ image }}
 
 # Build the internal-install initramfs (initramfs-ps4 + install-bazzite.sh)
-build-ps4-initramfs output="initramfs.cpio.gz":
-    @{{ project_root }}/just_scripts/build-ps4-initramfs.sh {{ output }}
+build-ps4-initramfs output="initramfs.cpio.gz" base="":
+    @{{ project_root }}/just_scripts/build-ps4-initramfs.sh {{ output }} {{ base }}

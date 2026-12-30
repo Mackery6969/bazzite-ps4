@@ -96,15 +96,8 @@ RUN --mount=type=cache,dst=/var/cache \
     install -m 0755 /usr/libexec/bazzite-ps4/game-session /usr/bin/gamescope-session-plus && \
     grep -q '^Exec=.*startplasma-wayland' /usr/share/wayland-sessions/plasma.desktop && \
     grep -q 'GAMESCOPE_BIN' /usr/share/gamescope-session-plus/gamescope-session-plus && \
-    kwin_help="$(QT_QPA_PLATFORM=offscreen kwin_wayland --help 2>&1)" && \
-    for opt in --drm --no-lockscreen --no-global-shortcuts --no-kactivities --exit-with-session; do \
-        grep -q -e "${opt}" <<< "${kwin_help}" || { echo "kwin_wayland no longer has ${opt}" >&2; exit 1; }; \
-    done && \
-    gamescope_help="$(gamescope --help 2>&1 || true)" && \
-    for opt in --backend --fullscreen; do \
-        grep -q -e "${opt}" <<< "${gamescope_help}" || { echo "gamescope no longer has ${opt}" >&2; exit 1; }; \
-    done && \
-    unset -v kwin_help gamescope_help opt && \
+    /ctx/ps4-check-options /usr/bin/kwin_wayland no-lockscreen no-global-shortcuts no-kactivities exit-with-session && \
+    /ctx/ps4-check-options /usr/bin/gamescope backend fullscreen && \
     grep -q '^Exec=\(/usr/bin/\)\?gamescope-session-plus ' /usr/share/wayland-sessions/gamescope-session-ogui-steam.desktop && \
     jq --arg name "bazzite-deck-ps4" \
        --arg vendor "${IMAGE_VENDOR}" \

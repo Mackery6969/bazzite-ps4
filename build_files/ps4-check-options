@@ -1,0 +1,19 @@
+#!/usr/bin/python3
+"""Fail the build if a binary no longer knows the options we start it with.
+
+  ps4-check-options <binary> <option without dashes>...
+
+Looks for the option names inside the file instead of running `--help`:
+kwin_wayland and gamescope carry the cap_sys_nice file capability, and image
+builds are not allowed to execute such binaries (exit status 126).
+"""
+import sys
+
+path, *options = sys.argv[1:]
+with open(path, "rb") as f:
+    data = f.read()
+
+# Qt stores its string literals as UTF-16
+missing = [o for o in options if o.encode() not in data and o.encode("utf-16-le") not in data]
+if missing:
+    sys.exit(f"{path} no longer has: {', '.join('--' + o for o in missing)}")
