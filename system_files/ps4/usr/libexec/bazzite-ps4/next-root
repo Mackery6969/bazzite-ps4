@@ -1,0 +1,95 @@
+#!/usr/bin/bash
+# Get the newest deployment ready for systemd's soft-reboot, which switches to
+# /run/nextroot if that exists and otherwise starts the current root again.
+# Runs from bazzite-ps4-restart.service at the very end of a shutdown, after
+# ostree has finished a staged update.
+#
+# This does for a restart what the boot shim (init, next to this file) does for
+# a cold start; keep the two in step. If anything here fails, the service
+# doesn't soft-reboot and the console restarts for real.
+
+set -euo pipefail
+
+STATE=/run/bazzite-ps4
+PHYS="${STATE}/physroot"
+NEXT=/run/nextroot
+
+# The shutdown has unmounted most things by now, so mount the partition again.
+# findmnt prints a bind mount as /dev/loop0[/ostree/deploy/...]
+dev="$(findmnt -n -o SOURCE /)"
+dev="${dev%%[*}"
+mkdir -p "${PHYS}"
+mountpoint -q "${PHYS}" || mount "${dev}" "${PHYS}"
+[[ -d "${PHYS}/ostree/deploy" ]]
+
+# The kernel's own command line: /proc/cmdline is the shim's edited copy, but a
+# new proc mount doesn't have that on top
+real_proc="$(mktemp -d "${STATE}/proc.XXXXXX")"
+mount -t proc proc "${real_proc}"
+cmdline="$(< "${real_proc}/cmdline")"
+umount "${real_proc}"
+rmdir "${real_proc}"
+
+# Highest version wins; bazzite.entry=N forces one
+want="$(sed -n 's/.*bazzite\.entry=\([0-9]*\).*/\1/p' <<< "${cmdline}")"
+entry=""
+best=-1
+for f in "${PHYS}"/boot/loader/entries/*.conf; do
+    version="$(sed -n 's/^version //p' "${f}")"
+    [[ "${version}" =~ ^[0-9]+$ ]] || continue
+    if [[ -n "${want}" ]]; then
+        if [[ "${version}" == "${want}" ]]; then entry="${f}"; fi
+    elif (( version > best )); then
+        best="${version}"
+        entry="${f}"
+    fi
+done
+[[ -n "${entry}" ]] || { echo "bazzite-ps4: no loader entry found"; exit 1; }
+
+ostree_arg=""
+kargs=""
+for arg in $(sed -n 's/^options //p' "${entry}"); do
+    case "${arg}" in
+        ostree=*) ostree_arg="${arg}" ;;
+        root=*|rootflags=*|boot=*|rw|ro) ;;
+        *) kargs+=" ${arg}" ;;
+    esac
+done
+[[ -n "${ostree_arg}" ]] || { echo "bazzite-ps4: no ostree= in ${entry}"; exit 1; }
+
+# The links under /ostree/boot.* are relative, so they resolve under PHYS too
+deploy="$(readlink -e "${PHYS}${ostree_arg#ostree=}")"
+[[ "${deploy}" == "${PHYS}"/ostree/deploy/* && -x "${deploy}/usr/lib/systemd/systemd" ]] ||
+    { echo "bazzite-ps4: deployment ${deploy} is incomplete"; exit 1; }
+
+echo "bazzite-ps4: restarting into ${deploy#"${PHYS}"}"
+
+# Nothing new to start: systemd ignores a next root that is the current root, so
+# only put back what the shutdown unmounted. /usr stays mounted throughout.
+if [[ "${deploy}" -ef / ]]; then
+    ROOT=""
+else
+    ROOT="${NEXT}"
+    mkdir -p "${NEXT}"
+    # A half-built root must not be left for systemd to find
+    trap 'umount -R "${NEXT}" 2>/dev/null || true' ERR
+    mount --bind "${deploy}" "${ROOT}"
+    mount --bind "${deploy}/usr" "${ROOT}/usr"
+    mount -o remount,bind,ro "${ROOT}/usr"
+fi
+
+mountpoint -q "${ROOT}/var" || mount --bind "${deploy%/deploy/*}/var" "${ROOT}/var"
+mountpoint -q "${ROOT}/sysroot" || mount --bind "${PHYS}" "${ROOT}/sysroot"
+mountpoint -q "${ROOT}/boot" || mount --bind "${PHYS}/boot" "${ROOT}/boot"
+mount -o remount,bind,ro "${ROOT}/boot"
+mount -o remount,bind,ro "${ROOT}/sysroot"
+
+# systemd carries /run and /proc over. The shim's copy is mounted on
+# /proc/cmdline, so writing to it in place changes what ostree and bootc read.
+echo "${cmdline} ${ostree_arg}${kargs}" > "${STATE}/cmdline"
+if ! grep -qF -- "${ostree_arg}" /proc/cmdline; then
+    mount --bind "${STATE}/cmdline" /proc/cmdline
+fi
+
+# Everything above has its own mount now
+umount -l "${PHYS}"

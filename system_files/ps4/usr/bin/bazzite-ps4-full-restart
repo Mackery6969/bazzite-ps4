@@ -1,0 +1,14 @@
+#!/usr/bin/bash
+# Restart the whole console, which ends in the PS4's own system. A normal
+# restart stays in Linux (bazzite-ps4-restart.service) and keeps the kernel, so
+# this is for a stuck GPU or a new kernel in /data/linux/boot.
+
+set -euo pipefail
+
+if (( EUID != 0 )); then
+    exec sudo "$0" "$@"
+fi
+
+mkdir -p /run/bazzite-ps4
+touch /run/bazzite-ps4/full-restart
+exec systemctl reboot

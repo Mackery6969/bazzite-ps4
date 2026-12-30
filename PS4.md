@@ -52,6 +52,7 @@ partition, so updates to it ship like any other change.
 | `ps4fc.service` + `ps4fancontrol` | fan threshold over `/dev/icc`; set with `sudo ps4fancontrol --set 70` |
 | tuned defaults to `throughput-performance-bazzite` | keeps the CPU governor at `performance` instead of Fedora's `balanced` |
 | udev rule forcing GPU DPM level `high` | full GPU clocks when the kernel has DPM enabled |
+| restarts keep the running kernel (`bazzite-ps4-restart.service`) | a real restart leaves Linux for the PS4's own system |
 | greenboot and bootupd units disabled | they drive GRUB, which the PS4 does not use |
 | first boot creates `bazzite` / `ps4linux` (UID 1000) | no installer on the console; Game Mode autologin uses UID 1000 |
 | `bazzite-ps4-test` | checks the console and makes a report to share |
@@ -159,12 +160,28 @@ installs the shim. Both initramfs builds boot a `psxitarch` USB partition.
 
 Bazzite updates itself once a day in the background, or at the next start if
 the PS4 was off (`uupd.timer`). The Game Mode update button, the Bazzite Updater
-app, `ujust update` and `sudo bootc upgrade` update it right away. Restart (back
-through the payload) to switch to the new version. `sudo bootc rollback` swaps
-back to the previous one.
+app, `ujust update` and `sudo bootc upgrade` update it right away. Restart
+to switch to the new version. `sudo bootc rollback` swaps back to the previous
+one.
 
 The kernel and initramfs in `/data/linux/boot` are not part of the image and
 don't update with it.
+
+## Restarting
+
+A real restart ends in the PS4's own system, and getting back takes the
+jailbreak and the payload. So every restart (Steam's menu, Plasma, `systemctl
+reboot`, updates) stays in Linux: `bazzite-ps4-restart.service` shuts everything
+down as usual, sets up the newest deployment and has systemd start it with the
+kernel that is already running
+([soft-reboot](https://www.freedesktop.org/software/systemd/man/latest/systemd-soft-reboot.service.html)).
+If that can't be set up, the console restarts for real.
+
+Because the kernel keeps running, such a restart doesn't fix a stuck GPU and
+doesn't load a new `bzImage`. For those, or to go back to the PS4's own system,
+shut down, or run `sudo bazzite-ps4-full-restart`.
+
+`tests/ps4-restart/run.sh` checks this on the real image without a PS4.
 
 ## Checking a console
 

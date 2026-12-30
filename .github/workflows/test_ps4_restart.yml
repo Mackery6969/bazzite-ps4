@@ -1,0 +1,36 @@
+name: Test PS4 restart
+# Runs the restart that stays in Linux on the published image, with this
+# branch's system_files/ps4 on top. See tests/ps4-restart/run.sh.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - ps4
+    paths:
+      - "system_files/ps4/usr/libexec/bazzite-ps4/init"
+      - "system_files/ps4/usr/libexec/bazzite-ps4/next-root"
+      - "system_files/ps4/usr/lib/systemd/system/bazzite-ps4-restart.service"
+      - "just_scripts/ps4-deploy.sh"
+      - "tests/ps4-restart/**"
+      - ".github/workflows/test_ps4_restart.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  restart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Restart Bazzite
+        run: sudo tests/ps4-restart/run.sh

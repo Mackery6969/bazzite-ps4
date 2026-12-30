@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the PS4 restart
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ps4-restart-test
+
+[Install]
+WantedBy=multi-user.target
