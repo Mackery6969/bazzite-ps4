@@ -78,6 +78,31 @@ RUN --mount=type=cache,dst=/var/cache \
     unset -v tag mesa_pkgs pkg name arch file && \
     /ctx/cleanup
 
+# Swap gamescope for the build that can drive the PS4's display itself
+# (build_ps4_gamescope.yml). It has to be the version the base image has. Until
+# that one is built the stock gamescope stays, and Game Mode runs inside KWin.
+RUN --mount=type=cache,dst=/var/cache \
+    --mount=type=cache,dst=/var/cache/libdnf5 \
+    --mount=type=cache,dst=/var/log \
+    --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=tmpfs,dst=/tmp \
+    version="$(rpm -q --queryformat '%{VERSION}' terra-gamescope.x86_64)" && \
+    release="$(rpm -q --queryformat '%{RELEASE}' terra-gamescope.x86_64)" && \
+    tag="gamescope-${version/^/_}-${release%.fc*}.ps4.fc${release##*.fc}" && \
+    mkdir -p /tmp/gamescope && \
+    for file in terra-gamescope.x86_64.rpm terra-gamescope-libs.x86_64.rpm terra-gamescope-libs.i686.rpm; do \
+        curl -fsSL --retry 3 -o "/tmp/gamescope/${file}" \
+            "https://github.com/${PS4_MESA_REPO}/releases/download/${tag}/${file}" || \
+            { echo "No PS4 gamescope ${tag}; keeping the stock one" >&2; exit 0; }; \
+    done && \
+    { dnf5 versionlock delete terra-gamescope terra-gamescope-libs || true; } && \
+    dnf5 -y install /tmp/gamescope/*.rpm && \
+    rpm -q --queryformat '%{RELEASE}\n' terra-gamescope.x86_64 | grep -q '\.ps4' && \
+    /ctx/ps4-check-options /usr/bin/gamescope GAMESCOPE_FORCE_LEGACY_KMS && \
+    dnf5 versionlock add terra-gamescope terra-gamescope-libs && \
+    unset -v version release tag file && \
+    /ctx/cleanup
+
 # PS4 hardware support and boot glue
 #
 # image-name keeps "deck" in it because Bazzite's scripts look for that. Without

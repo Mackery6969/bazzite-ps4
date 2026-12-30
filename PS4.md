@@ -79,6 +79,18 @@ inside it. With it, for example on a future kernel with the HDMI chip hooked up
 to DC, gamescope drives the display itself. If Game Mode ends within a minute
 three times in a row, Plasma starts instead.
 
+The image's gamescope is rebuilt with a patch (`spec_files/gamescope-ps4`) that
+adds legacy modesetting, so that it can drive the display without KWin. This is
+**not tested on a PS4 yet** and off by default. To try it:
+
+```sh
+sudo mkdir -p /etc/bazzite-ps4
+sudo touch /etc/bazzite-ps4/direct-display    # remove it to go back to KWin
+```
+
+If gamescope then ends within a minute twice in a row, Game Mode goes back to
+KWin until the next boot. There is no HDR, VRR or tearing in this mode.
+
 Logs: `journalctl -b`, and `journalctl --user -b -u 'gamescope-session-plus@*'`.
 
 ## Install to the PS4's internal drive

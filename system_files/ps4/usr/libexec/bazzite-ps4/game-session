@@ -8,6 +8,9 @@
 # a black screen. KWin still supports legacy modesetting: let it own the display
 # and run the normal Game Mode session full screen inside it. Kernels that do
 # offer atomic modesetting get gamescope directly.
+#
+# This image's gamescope can also do legacy modesetting. While that is being
+# tried out, it only drives the display itself if DIRECT_SWITCH exists.
 
 LIBEXEC=/usr/libexec/bazzite-ps4
 GAMESCOPE_SESSION="${LIBEXEC}/gamescope-session-plus"
@@ -24,13 +27,53 @@ START_FILE="/tmp/bazzite-ps4-gamescope-start-${UID}"
 SHORT_SECONDS=60
 MAX_SHORT=3
 
+DIRECT_SWITCH=/etc/bazzite-ps4/direct-display
+# The same count for gamescope driving the display itself. After
+# MAX_SHORT_DIRECT, Game Mode runs inside KWin until the next boot.
+DIRECT_SHORT_FILE="/tmp/bazzite-ps4-short-direct-sessions-${UID}"
+MAX_SHORT_DIRECT=2
+
+read_count() {
+    local count=0
+    [[ -r "$1" ]] && read -r count < "$1"
+    [[ "${count}" =~ ^[0-9]+$ ]] || count=0
+    echo "${count}"
+}
+
+# <count file> <count so far>: call after a session to update its count
+count_session() {
+    local started
+    started="$(stat -c %Y "${START_FILE}" 2>/dev/null || date +%s)"
+    if (( $(date +%s) - started < SHORT_SECONDS )); then
+        echo "$(( $2 + 1 ))" > "$1"
+    else
+        rm -f "$1"
+    fi
+}
+
 if "${LIBEXEC}/has-atomic-kms"; then
     exec "${GAMESCOPE_SESSION}" "$@"
 fi
 
-short_count=0
-[[ -r "${SHORT_FILE}" ]] && read -r short_count < "${SHORT_FILE}"
-[[ "${short_count}" =~ ^[0-9]+$ ]] || short_count=0
+# The patched gamescope is recognised by the name of its test variable
+direct_count="$(read_count "${DIRECT_SHORT_FILE}")"
+if [[ -e "${DIRECT_SWITCH}" ]] && grep -qa GAMESCOPE_FORCE_LEGACY_KMS /usr/bin/gamescope; then
+    if (( direct_count < MAX_SHORT_DIRECT )); then
+        echo "bazzite-ps4: no atomic modesetting; gamescope uses legacy modesetting" >&2
+        rm -f "${START_FILE}"
+        "${LIBEXEC}/direct-session" "$@" &
+        session_pid=$!
+        trap 'kill "${session_pid}" 2>/dev/null' HUP INT TERM
+        wait "${session_pid}"
+        ret=$?
+        wait "${session_pid}" 2>/dev/null
+        count_session "${DIRECT_SHORT_FILE}" "${direct_count}"
+        exit "${ret}"
+    fi
+    echo "bazzite-ps4: gamescope ended early ${direct_count} times on its own; using KWin" >&2
+fi
+
+short_count="$(read_count "${SHORT_FILE}")"
 
 if (( short_count >= MAX_SHORT )); then
     echo "bazzite-ps4: Game Mode ended early ${short_count} times; starting Plasma" >&2
@@ -55,10 +98,5 @@ ret=$?
 # A signal ends the first wait early; let KWin give the display back
 wait "${kwin_pid}" 2>/dev/null
 
-started="$(stat -c %Y "${START_FILE}" 2>/dev/null || date +%s)"
-if (( $(date +%s) - started < SHORT_SECONDS )); then
-    echo "$(( short_count + 1 ))" > "${SHORT_FILE}"
-else
-    rm -f "${SHORT_FILE}"
-fi
+count_session "${SHORT_FILE}" "${short_count}"
 exit "${ret}"

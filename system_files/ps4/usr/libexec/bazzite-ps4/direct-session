@@ -1,0 +1,24 @@
+#!/usr/bin/bash
+# Started by game-session: run the normal Game Mode session with gamescope
+# driving the display itself, through gamescope-direct.
+
+LIBEXEC=/usr/libexec/bazzite-ps4
+
+session_pid=
+cleanup() {
+    systemctl --user unset-environment GAMESCOPE_BIN
+}
+trap cleanup EXIT
+trap 'kill "${session_pid}" 2>/dev/null' HUP INT TERM
+
+# Left over from a desktop session, these would make gamescope nest itself
+systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY
+systemctl --user set-environment "GAMESCOPE_BIN=${LIBEXEC}/gamescope-direct"
+
+"${LIBEXEC}/gamescope-session-plus" "$@" &
+session_pid=$!
+wait "${session_pid}"
+ret=$?
+# A signal ends the first wait early; let gamescope give the display back
+wait "${session_pid}" 2>/dev/null
+exit "${ret}"
