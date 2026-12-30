@@ -7,6 +7,9 @@ the same; holding it or using it in a shortcut does not count as a tap.
 
 Steam registers Shift+Tab with gamescope as its menu shortcut, so that is what
 this types on a virtual keyboard. gamescope keeps it from the game.
+
+A controller's keyboard is taken over, so that its home key does not also
+reach Steam or the game. Its other keys are passed on.
 """
 import os
 import select
@@ -33,10 +36,12 @@ def in_game_mode():
     return False
 
 
+def identity(dev):
+    """Same for all input devices of one physical device."""
+    return dev.info.vendor, dev.info.product, dev.uniq or dev.phys.split("/")[0]
+
+
 def open_menu(keyboard):
-    # On the desktop the Windows key already has a job
-    if not in_game_mode():
-        return
     presses = [(key, 1) for key in SHORTCUT] + [(key, 0) for key in reversed(SHORTCUT)]
     for key, value in presses:
         keyboard.write(ecodes.EV_KEY, key, value)
@@ -46,9 +51,11 @@ def open_menu(keyboard):
 
 def main():
     # Kept open: a new keyboard takes a few seconds to reach gamescope
-    keyboard = evdev.UInput({ecodes.EV_KEY: list(SHORTCUT)}, name="bazzite-ps4 menu key")
+    keyboard = evdev.UInput({ecodes.EV_KEY: list(range(1, 248))}, name="bazzite-ps4 menu key")
     devices = {}
-    skipped = set()
+    skipped = {keyboard.device.path}
+    gamepads = set()
+    grabbed = set()
     last_scan = float("-inf")
     meta_down = None  # when a lone Windows key went down
 
@@ -67,8 +74,17 @@ def main():
                 if keys & (META | HOME):
                     devices[path] = dev
                 else:
+                    if ecodes.BTN_SOUTH in keys:
+                        gamepads.add(identity(dev))
                     dev.close()
                     skipped.add(path)
+            for path, dev in devices.items():
+                if path not in grabbed and identity(dev) in gamepads:
+                    try:
+                        dev.grab()
+                        grabbed.add(path)
+                    except OSError:
+                        pass  # try again at the next scan
 
         ready = select.select(list(devices.values()), [], [], RESCAN_SECONDS)[0]
         for dev in ready:
@@ -76,10 +92,16 @@ def main():
                 events = list(dev.read())
             except OSError:
                 devices.pop(dev.path, None)
+                grabbed.discard(dev.path)
                 dev.close()
                 continue
             for event in events:
-                if event.type != ecodes.EV_KEY or event.value == 2:
+                if event.type != ecodes.EV_KEY:
+                    continue
+                if dev.path in grabbed and not (event.code in HOME and in_game_mode()):
+                    keyboard.write(ecodes.EV_KEY, event.code, event.value)
+                    keyboard.syn()
+                if event.value == 2:
                     continue
                 pressed = event.value == 1
                 if event.code in META:
@@ -87,11 +109,16 @@ def main():
                         meta_down = time.monotonic()
                     elif meta_down and time.monotonic() - meta_down <= TAP_SECONDS:
                         meta_down = None
+                        # On the desktop the Windows key already has a job
+                        if in_game_mode():
+                            open_menu(keyboard)
+                elif event.code in HOME:
+                    # On release: gamescope ignores a shortcut while another
+                    # key is held
+                    if not pressed and in_game_mode():
                         open_menu(keyboard)
                 elif pressed:
                     meta_down = None
-                    if event.code in HOME:
-                        open_menu(keyboard)
 
 
 if __name__ == "__main__":
