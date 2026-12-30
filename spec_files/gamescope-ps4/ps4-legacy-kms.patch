@@ -1,0 +1,478 @@
+Drive displays without atomic modesetting
+
+gamescope's DRM backend needs DRM_CLIENT_CAP_ATOMIC. The PS4's HDMI output is
+only wired up in amdgpu's legacy display code, which doesn't offer it.
+
+When the kernel refuses atomic, composite every frame into one buffer and show
+it with drmModeSetCrtc + drmModePageFlip. There is no HDR, VRR, tearing or direct
+scanout there, and the cursor is composited. With atomic nothing changes.
+After 10 failures in a row gamescope aborts, like the atomic path does on a
+fatal flip error, so that game-session can fall back to KWin.
+
+GAMESCOPE_FORCE_LEGACY_KMS=1 selects this path on any driver, for testing.
+Kept in this repository only; not submitted to gamescope.
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index a9d45e9..8621753 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -112,6 +112,12 @@ struct drm_t {
+ 
+ 	int fd = -1;
+ 
++	// The KMS driver has no atomic modesetting. Composite every frame into one buffer
++	// and show it with drmModeSetCrtc + drmModePageFlip.
++	bool bLegacy = false;
++	// Legacy only: we have a mode set on pCRTC.
++	bool bLegacyCRTCActive = false;
++
+ 	int preferred_width, preferred_height, preferred_refresh;
+ 
+ 	uint64_t cursor_width, cursor_height;
+@@ -1016,6 +1022,10 @@ static bool have_overlay_planes(struct drm_t *drm)
+ 	return false;
+ }
+ 
++// Lets the legacy path wait for a flip with a timeout, std::atomic::wait has none.
++static std::mutex s_LegacyFlipMutex;
++static std::condition_variable s_LegacyFlipCV;
++
+ extern void mangoapp_output_update( uint64_t vblanktime );
+ extern std::atomic<uint32_t> g_uScanoutRefreshmHz;
+ static void page_flip_handler(int fd, unsigned int frame, unsigned int sec, unsigned int usec, unsigned int crtc_id, void *data)
+@@ -1068,8 +1078,12 @@ static void page_flip_handler(int fd, unsigned int frame, unsigned int sec, unsi
+ 		g_DRM.m_QueuedFbIds.clear();
+ 	}
+ 
+-	g_DRM.uPendingFlipCount--;
++	{
++		std::lock_guard lock( s_LegacyFlipMutex );
++		g_DRM.uPendingFlipCount--;
++	}
+ 	g_DRM.uPendingFlipCount.notify_all();
++	s_LegacyFlipCV.notify_all();
+ 
+ 	mangoapp_output_update( vblanktime );
+ 
+@@ -1954,9 +1968,16 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 		return -1;
+ 	}
+ 
+-	if (drmSetClientCap(drm->fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0) {
+-		drm_log.errorf("drmSetClientCap(ATOMIC) failed");
+-		return false;
++	if ( env_to_bool( getenv( "GAMESCOPE_FORCE_LEGACY_KMS" ) ) || drmSetClientCap( drm->fd, DRM_CLIENT_CAP_ATOMIC, 1 ) != 0 )
++	{
++		// ATOMIC implies this one. Without it the kernel hides the primary planes.
++		if ( drmSetClientCap( drm->fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1 ) != 0 )
++		{
++			drm_log.errorf_errno( "drmSetClientCap(UNIVERSAL_PLANES) failed" );
++			return false;
++		}
++		drm->bLegacy = true;
++		drm_log.infof( "No atomic modesetting, using legacy modesetting: always compositing, no HDR, VRR or tearing" );
+ 	}
+ 
+ 	if (drmGetCap(drm->fd, DRM_CAP_CURSOR_WIDTH, &drm->cursor_width) != 0) {
+@@ -1987,7 +2008,7 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 		drm->allow_modifiers = true;
+ 	}
+ 
+-	g_bSupportsAsyncFlips = drmGetCap(drm->fd, DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP, &cap) == 0 && cap != 0;
++	g_bSupportsAsyncFlips = !drm->bLegacy && drmGetCap(drm->fd, DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP, &cap) == 0 && cap != 0;
+ 	if (!g_bSupportsAsyncFlips)
+ 		drm_log.errorf("Immediate flips are not supported by the KMS driver");
+ 
+@@ -1999,7 +2020,7 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 		drm_log.errorf("Immediate flips disabled from environment");
+ 	}
+ 
+-	g_bSupportsColorPipeline = drmSetClientCap(drm->fd, DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE, 1) == 0;
++	g_bSupportsColorPipeline = !drm->bLegacy && drmSetClientCap(drm->fd, DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE, 1) == 0;
+ 	g_bSupportsCRTCColorPipeline = g_bSupportsColorPipeline && drmSetClientCap(drm->fd, DRM_CLIENT_CAP_CRTC_COLOR_PIPELINE, 1) == 0;
+ 
+ 	if (!get_resources(drm)) {
+@@ -2024,7 +2045,11 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 	// create a lease for it so a companion app can drive it independently.
+ 	// This must happen BEFORE liftoff plane registration so leased planes
+ 	// are excluded from liftoff's pool.
+-	if ( g_sLeaseConnectorName && g_sLeaseConnectorName[0] != '\0' )
++	if ( drm->bLegacy && g_sLeaseConnectorName && g_sLeaseConnectorName[0] != '\0' )
++	{
++		drm_log.errorf( "lease-connector: needs atomic modesetting" );
++	}
++	else if ( g_sLeaseConnectorName && g_sLeaseConnectorName[0] != '\0' )
+ 	{
+ 		gamescope::CDRMConnector *pLeaseConnector = nullptr;
+ 		for ( auto &iter : drm->connectors )
+@@ -2224,11 +2249,16 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 	}
+ 
+ 	// Initialize liftoff AFTER lease creation so we can skip leased planes.
+-	drm->lo_device = liftoff_device_create( drm->fd );
+-	if ( drm->lo_device == nullptr )
+-		return false;
++	// It only does atomic commits, so the legacy path has no use for it.
++	if ( !drm->bLegacy )
++	{
++		drm->lo_device = liftoff_device_create( drm->fd );
++		if ( drm->lo_device == nullptr )
++			return false;
++	}
+ 
+ 	// Register planes individually, skipping any that are leased.
++	if ( !drm->bLegacy )
+ 	{
+ 		drmModePlaneRes *pPlaneRes = drmModeGetPlaneResources( drm->fd );
+ 		if ( pPlaneRes == nullptr )
+@@ -2379,8 +2409,11 @@ static void drm_update_screen_disabled( struct drm_t *drm )
+ 		for ( auto &iter : drm->connectors )
+ 		{
+ 			gamescope::CDRMConnector *pConnector = &iter.second;
+-			if ( pConnector->GetModeConnector()->connection == DRM_MODE_CONNECTED &&
+-			     pConnector->GetProperties().CRTC_ID->GetCurrentValue() != 0 )
++			// Legacy clients don't get to see CRTC_ID, and we only ever light up one connector.
++			const bool bActive = drm->bLegacy
++				? drm->bLegacyCRTCActive && pConnector == drm->pConnector
++				: pConnector->GetProperties().CRTC_ID->GetCurrentValue() != 0;
++			if ( pConnector->GetModeConnector()->connection == DRM_MODE_CONNECTED && bActive )
+ 				s_bScreenDisabled[ pConnector->GetScreenType() ] = false;
+ 		}
+ 	}
+@@ -2389,40 +2422,45 @@ static void drm_update_screen_disabled( struct drm_t *drm )
+ 
+ 
+ 
+-void finish_drm(struct drm_t *drm)
++// Turn off every CRTC but pKeep.
++static void drm_legacy_disable_crtcs( struct drm_t *drm, gamescope::CDRMCRTC *pKeep )
+ {
+-	// Shut down the lease socket thread before revoking the lease
+-	if ( drm->bLeaseThreadRunning.load() )
++	for ( std::unique_ptr< gamescope::CDRMCRTC > &pCRTC : drm->crtcs )
+ 	{
+-		drm->bLeaseThreadRunning = false;
+-		if ( drm->nLeaseSocketFd >= 0 )
+-		{
+-			shutdown( drm->nLeaseSocketFd, SHUT_RDWR );
+-			close( drm->nLeaseSocketFd );
+-			drm->nLeaseSocketFd = -1;
+-		}
+-		if ( !drm->sLeaseSocketPath.empty() )
+-		{
+-			unlink( drm->sLeaseSocketPath.c_str() );
+-			drm->sLeaseSocketPath.clear();
+-		}
+-	}
++		if ( pCRTC.get() == pKeep )
++			continue;
+ 
+-	// Revoke any active DRM lease before cleaning up
+-	if ( drm->uLeaseId != 0 )
+-	{
+-		drmModeRevokeLease( drm->fd, drm->uLeaseId );
+-		drm->uLeaseId = 0;
+-	}
+-	if ( drm->nLeaseFd >= 0 )
+-	{
+-		close( drm->nLeaseFd );
+-		drm->nLeaseFd = -1;
++		drmModeCrtc *pState = drmModeGetCrtc( drm->fd, pCRTC->GetObjectId() );
++		if ( !pState )
++			continue;
++		defer( drmModeFreeCrtc( pState ) );
++
++		if ( pState->mode_valid && drmModeSetCrtc( drm->fd, pCRTC->GetObjectId(), 0, 0, 0, nullptr, 0, nullptr ) != 0 )
++			drm_log.errorf_errno( "failed to disable CRTC %u", pCRTC->GetObjectId() );
+ 	}
+-	drm->leasedConnectorIds.clear();
+-	drm->leasedCRTCIds.clear();
+-	drm->leasedPlaneIds.clear();
++}
++
++// Clear a gamma ramp inherited from a previous DRM master (i.e. KDE's night light).
++static void drm_legacy_reset_gamma( struct drm_t *drm, gamescope::CDRMCRTC *pCRTC )
++{
++	drmModeCrtc *pState = drmModeGetCrtc( drm->fd, pCRTC->GetObjectId() );
++	if ( !pState )
++		return;
++	defer( drmModeFreeCrtc( pState ) );
++
++	if ( pState->gamma_size < 2 )
++		return;
++
++	std::vector<uint16_t> ramp( pState->gamma_size );
++	for ( size_t i = 0; i < ramp.size(); i++ )
++		ramp[ i ] = uint16_t( i * 0xFFFF / ( ramp.size() - 1 ) );
+ 
++	if ( drmModeCrtcSetGamma( drm->fd, pCRTC->GetObjectId(), ramp.size(), ramp.data(), ramp.data(), ramp.data() ) != 0 )
++		drm_log.errorf_errno( "drmModeCrtcSetGamma failed" );
++}
++
++static void drm_disable_all_atomic( struct drm_t *drm )
++{
+ 	// Disable all connectors, CRTCs and planes. This is necessary to leave a
+ 	// clean KMS state behind. Some other KMS clients might not support all of
+ 	// the properties we use, e.g. "rotation" and Xorg don't play well
+@@ -2547,6 +2585,46 @@ void finish_drm(struct drm_t *drm)
+ 		drm_log.errorf_errno( "finish_drm: drmModeAtomicCommit failed" );
+ 	}
+ 	drmModeAtomicFree(req);
++}
++
++void finish_drm(struct drm_t *drm)
++{
++	// Shut down the lease socket thread before revoking the lease
++	if ( drm->bLeaseThreadRunning.load() )
++	{
++		drm->bLeaseThreadRunning = false;
++		if ( drm->nLeaseSocketFd >= 0 )
++		{
++			shutdown( drm->nLeaseSocketFd, SHUT_RDWR );
++			close( drm->nLeaseSocketFd );
++			drm->nLeaseSocketFd = -1;
++		}
++		if ( !drm->sLeaseSocketPath.empty() )
++		{
++			unlink( drm->sLeaseSocketPath.c_str() );
++			drm->sLeaseSocketPath.clear();
++		}
++	}
++
++	// Revoke any active DRM lease before cleaning up
++	if ( drm->uLeaseId != 0 )
++	{
++		drmModeRevokeLease( drm->fd, drm->uLeaseId );
++		drm->uLeaseId = 0;
++	}
++	if ( drm->nLeaseFd >= 0 )
++	{
++		close( drm->nLeaseFd );
++		drm->nLeaseFd = -1;
++	}
++	drm->leasedConnectorIds.clear();
++	drm->leasedCRTCIds.clear();
++	drm->leasedPlaneIds.clear();
++
++	if ( drm->bLegacy )
++		drm_legacy_disable_crtcs( drm, nullptr );
++	else
++		drm_disable_all_atomic( drm );
+ 
+ 	free(drm->device_name);
+ 
+@@ -2566,6 +2644,8 @@ void finish_drm(struct drm_t *drm)
+ 	drm->srgb_eotf_luts.clear();
+ 	drm->regamma_lut = nullptr;
+ 	drm->regamma_fix_lut = nullptr;
++	drm->bLegacy = false;
++	drm->bLegacyCRTCActive = false;
+ 	drm->current = drm_t::drm_state_t{};
+ 	drm->pending = drm_t::drm_state_t{};
+ 	drm->planes.clear();
+@@ -5158,6 +5238,9 @@ static bool drm_set_crtc( struct drm_t *drm, gamescope::CDRMCRTC *pCRTC )
+ 		return false;
+ 	}
+ 
++	if ( drm->bLegacy )
++		return true;
++
+ 	struct liftoff_output *lo_output = liftoff_output_create( drm->lo_device, pCRTC->GetObjectId() );
+ 	if ( lo_output == nullptr )
+ 		return false;
+@@ -5206,6 +5289,11 @@ static void drm_unset_connector( struct drm_t *drm )
+ {
+ 	drm->pCRTC = nullptr;
+ 	drm->pPrimaryPlane = nullptr;
++	drm->pConnector = nullptr;
++	drm->needs_modeset = true;
++
++	if ( drm->bLegacy )
++		return;
+ 
+ 	for ( int i = 0; i < k_nMaxLayers; i++ )
+ 	{
+@@ -5215,9 +5303,6 @@ static void drm_unset_connector( struct drm_t *drm )
+ 
+ 	liftoff_output_destroy(drm->lo_output);
+ 	drm->lo_output = nullptr;
+-
+-	drm->pConnector = nullptr;
+-	drm->needs_modeset = true;
+ }
+ 
+ bool drm_get_vrr_in_use(struct drm_t *drm)
+@@ -5674,6 +5759,9 @@ namespace gamescope
+ 			drm_log.debugf( "CDRMBackend::Present Begin: %lu -> delta: %lu", ulNow, ulNow - s_ulLastTime );
+ 			s_ulLastTime = ulNow;
+ 
++			if ( g_DRM.bLegacy )
++				return PresentLegacy( pFrameInfo );
++
+ 			bool bWantsPartialComposite = pFrameInfo->layers.count() >= 3 && !kDisablePartialComposition;
+ 
+ 			static bool s_bWasFirstFrame = true;
+@@ -6084,7 +6172,7 @@ namespace gamescope
+ 
+ 		virtual bool SupportsPlaneHardwareCursor() const override
+ 		{
+-			return true;
++			return !g_DRM.bLegacy;
+ 		}
+ 
+ 		virtual bool SupportsTearing() const override
+@@ -6157,7 +6245,7 @@ namespace gamescope
+ 
+ 		virtual glm::uvec2 CursorSurfaceSize( glm::uvec2 uvecSize ) const override
+ 		{
+-			if ( !cv_drm_cursor_plane )
++			if ( !cv_drm_cursor_plane || g_DRM.bLegacy )
+ 				return uvecSize;
+ 
+ 			return glm::uvec2{ g_DRM.cursor_width, g_DRM.cursor_height };
+@@ -6195,6 +6283,145 @@ namespace gamescope
+ 		uint32_t m_uNextPresentCtx = 0;
+ 		DRMPresentCtx m_PresentCtxs[3];
+ 
++		uint32_t m_uLegacyFailures = 0;
++
++		static constexpr auto k_LegacyFlipTimeout = std::chrono::seconds( 1 );
++		static constexpr uint32_t k_uMaxLegacyFailures = 10;
++
++		static bool WaitForLegacyFlip()
++		{
++			std::unique_lock lock( s_LegacyFlipMutex );
++			return s_LegacyFlipCV.wait_for( lock, k_LegacyFlipTimeout, []{ return g_DRM.uPendingFlipCount == 0; } );
++		}
++
++		// Like a fatal atomic flip error, a display that keeps refusing frames ends the
++		// session, so that whatever started us can do something about the black screen.
++		int LegacyFailure( const char *pszWhat, int nError )
++		{
++			drm_log.errorf( "legacy: %s failed: %s", pszWhat, strerror( -nError ) );
++
++			// Not DRM master: happens when we're VT-switched away.
++			if ( nError == -EACCES || nError == -EPERM || !wlsession_active() )
++				return nError;
++
++			if ( ++m_uLegacyFailures >= k_uMaxLegacyFailures )
++			{
++				drm_log.errorf( "legacy: %u failures in a row, aborting", m_uLegacyFailures );
++				abort();
++			}
++
++			// Nothing else may ask for a frame if the screen contents don't change.
++			force_repaint();
++			return nError;
++		}
++
++		int PresentLegacy( const FrameInfo_t *pFrameInfo )
++		{
++			drm_t *drm = &g_DRM;
++
++			if ( !drm->pConnector || !drm->pCRTC )
++				return 0;
++
++			// The last flip timed out. Its event still has to come before we can queue another.
++			if ( drm->uPendingFlipCount != 0 && !WaitForLegacyFlip() )
++				return LegacyFailure( "waiting for the previous page flip", -ETIMEDOUT );
++
++			if ( cv_drm_sleep_screens[ drm->pConnector->GetScreenType() ] )
++			{
++				if ( drm->bLegacyCRTCActive )
++				{
++					int ret = drmModeSetCrtc( drm->fd, drm->pCRTC->GetObjectId(), 0, 0, 0, nullptr, 0, nullptr );
++					if ( ret != 0 )
++						return LegacyFailure( "turning the screen off", ret );
++					drm->bLegacyCRTCActive = false;
++					drm_update_screen_disabled( drm );
++				}
++				return 0;
++			}
++
++			if ( !drm->pending.mode_id )
++				return 0;
++
++			GetVBlankTimer().UpdateWasCompositing( true );
++
++			// Only present composites advance the output ring, so the last one is still on screen.
++			if ( !pFrameInfo->bRepeatFrame || !m_bWasCompositing || !vulkan_get_last_output_image( false, false, false ) )
++			{
++				FrameInfo_t compositeFrameInfo = *pFrameInfo;
++				std::optional oCompositeResult = vulkan_composite( &compositeFrameInfo, nullptr, false );
++				if ( !oCompositeResult )
++				{
++					xwm_log.errorf( "vulkan_composite failed" );
++					return -EINVAL;
++				}
++				m_bWasCompositing = true;
++				vulkan_wait( *oCompositeResult, true );
++			}
++
++			gamescope::Rc<CVulkanTexture> pTexture = vulkan_get_last_output_image( false, false, false );
++			CDRMFb *pFb = pTexture && pTexture->GetBackendFb() ? static_cast<CDRMFb *>( pTexture->GetBackendFb()->EnsureImported() ) : nullptr;
++			if ( !pFb )
++				return LegacyFailure( "importing the output buffer", -EINVAL );
++
++			const bool bModeset = drm->needs_modeset.exchange( false ) || !drm->bLegacyCRTCActive;
++			if ( bModeset )
++			{
++				drmModeModeInfo mode = drm->pending.mode_id->View<drmModeModeInfo>();
++				uint32_t uConnectorId = drm->pConnector->GetObjectId();
++
++				drm_legacy_disable_crtcs( drm, drm->pCRTC );
++
++				int ret = drmModeSetCrtc( drm->fd, drm->pCRTC->GetObjectId(), pFb->GetFbId(), 0, 0, &uConnectorId, 1, &mode );
++				if ( ret != 0 )
++				{
++					drm->needs_modeset = true;
++					return LegacyFailure( "drmModeSetCrtc", ret );
++				}
++
++				drm_legacy_reset_gamma( drm, drm->pCRTC );
++
++				drm->current = drm->pending;
++				drm->bLegacyCRTCActive = true;
++				drm_update_screen_disabled( drm );
++			}
++
++			// Flip after a modeset too, to the buffer it already shows: that is
++			// what tells us when the first vblank happened.
++			{
++				std::unique_lock lock( drm->m_QueuedFbIdsMutex );
++				drm->m_QueuedFbIds.clear();
++				drm->m_QueuedFbIds.emplace_back( pFb );
++			}
++
++			BackendPresentFeedback &feedback = drm->pConnector->PresentationFeedback();
++			feedback.m_uQueuedPresents++;
++
++			DRMPresentCtx *pCtx = &m_PresentCtxs[ m_uNextPresentCtx ];
++			m_uNextPresentCtx = ( m_uNextPresentCtx + 1 ) % 3;
++			pCtx->ulPendingFlipCount = feedback.m_uQueuedPresents;
++
++			// Before the flip, as the handler could beat us to it otherwise.
++			drm->uPendingFlipCount++;
++
++			int ret = drmModePageFlip( drm->fd, drm->pCRTC->GetObjectId(), pFb->GetFbId(), DRM_MODE_PAGE_FLIP_EVENT, pCtx );
++			if ( ret != 0 )
++			{
++				drm->uPendingFlipCount--;
++				feedback.m_uQueuedPresents--;
++				// Somebody else may have changed the CRTC under us, start over.
++				drm->needs_modeset = true;
++				return LegacyFailure( "drmModePageFlip", ret );
++			}
++
++			GetVBlankTimer().UpdateLastDrawTime( get_time_in_nanos() - g_SteamCompMgrVBlankTime.ulWakeupTime );
++
++			if ( !WaitForLegacyFlip() )
++				return LegacyFailure( "waiting for the page flip", -ETIMEDOUT );
++
++			m_uLegacyFailures = 0;
++			return 0;
++		}
++
+ 		bool SupportsColorManagement() const
+ 		{
+ 			return drm_supports_color_mgmt( &g_DRM ) || drm_supports_color_pipeline( &g_DRM );

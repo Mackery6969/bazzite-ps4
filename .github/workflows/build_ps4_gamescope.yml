@@ -1,0 +1,178 @@
+name: Build PS4 gamescope
+# Rebuilds Terra's gamescope (what bazzite-deck ships) with legacy modesetting
+# for x86_64 and i686, and publishes the RPMs as a release tagged
+# gamescope-<version>-<release>.ps4.fcNN. Containerfile.ps4 installs the one
+# that matches the version in its base image. Pull requests only build.
+on:
+  schedule:
+    - cron: "30 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if a release for this version exists"
+        type: boolean
+        default: false
+  push:
+    branches:
+      - ps4
+    paths:
+      - "spec_files/gamescope-ps4/**"
+      - ".github/workflows/build_ps4_gamescope.yml"
+  pull_request:
+    paths:
+      - "spec_files/gamescope-ps4/**"
+      - ".github/workflows/build_ps4_gamescope.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  srpm:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    container:
+      image: registry.fedoraproject.org/fedora:44
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Install tools
+        run: dnf -y install git rpm-build dnf-plugins-core gh
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Find Terra's gamescope version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dnf -y install --nogpgcheck \
+            --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
+            terra-release-extras
+          # -y: the first query imports Terra's signing key, which prompts otherwise
+          evr="$(dnf -y -q repoquery --repo=terra-extras --latest-limit=1 \
+            --queryformat '%{version}-%{release}' terra-gamescope.x86_64)"
+          [[ "${evr}" =~ ^[0-9.]+(\^[0-9]+)?-[0-9.]+\.fc[0-9]+$ ]] || { echo "Could not read Terra's gamescope version (got '${evr}')" >&2; exit 1; }
+          rel="${evr#*-}"
+          # A tag can't have the ^ in it
+          version="${evr%%-*}"
+          tag="gamescope-${version/^/_}-${rel%.fc*}.ps4.fc${rel##*.fc}"
+          echo "Terra ships ${evr}, release tag ${tag}"
+          echo "evr=${evr}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          # A push or pull request means the patch or this workflow changed, so rebuild the same version
+          if gh release view "${tag}" --repo "${{ github.repository }}" >/dev/null 2>&1 \
+              && [[ "${{ inputs.force }}" != "true" && "${{ github.event_name }}" != "push" \
+              && "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build SRPM
+        if: steps.version.outputs.build == 'true'
+        run: spec_files/gamescope-ps4/make-srpm.sh srpm "${{ steps.version.outputs.evr }}"
+
+      - name: Upload SRPM
+        if: steps.version.outputs.build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: srpm
+          path: srpm/*.src.rpm
+          if-no-files-found: error
+
+  rpms:
+    needs: srpm
+    if: needs.srpm.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        chroot:
+          - fedora-44-x86_64
+          - fedora-44-i386
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+
+      - name: Download SRPM
+        uses: actions/download-artifact@v4
+        with:
+          name: srpm
+          path: srpm
+
+      - name: Build with mock
+        run: |
+          mkdir -p out
+          docker run --rm --privileged \
+            -v "$PWD/srpm:/srpm:ro" -v "$PWD/out:/out" \
+            registry.fedoraproject.org/fedora:44 bash -c '
+              set -euo pipefail
+              dnf -y install mock
+              useradd -m -G mock builder
+              chown builder /out
+              # mock keeps rpmbuild output in build.log; stream it so the job log moves
+              tail -F /out/build.log 2>/dev/null &
+              su builder -c "mock -r ${{ matrix.chroot }} --isolation=simple \
+                --addrepo=https://repos.fyralabs.com/terra44 \
+                --addrepo=https://repos.fyralabs.com/terra44-extras \
+                --resultdir=/out --rebuild /srpm/*.src.rpm"
+            '
+
+      # GitHub changes characters like ^ in file names, so give them plain ones
+      - name: Name the packages
+        run: |
+          arch="$([[ "${{ matrix.chroot }}" == *i386 ]] && echo i686 || echo x86_64)"
+          mkdir -p rpms
+          cp out/terra-gamescope-[0-9]*."${arch}".rpm "rpms/terra-gamescope.${arch}.rpm"
+          cp out/terra-gamescope-libs-[0-9]*."${arch}".rpm "rpms/terra-gamescope-libs.${arch}.rpm"
+
+      - name: Upload RPMs
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpms-${{ matrix.chroot }}
+          path: rpms/*.rpm
+          if-no-files-found: error
+
+  release:
+    needs: [srpm, rpms]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/ps4'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Download RPMs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: rpms-*
+          path: rpms
+          merge-multiple: true
+
+      # The tag points at the default branch: an Actions token may not create a
+      # ref to a commit that adds workflow files the default branch lacks
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.srpm.outputs.tag }}
+        run: |
+          gh release delete "${TAG}" --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "${TAG}" rpms/*.rpm \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.event.repository.default_branch }}" \
+            --latest=false \
+            --title "${TAG}" \
+            --notes "Terra's gamescope with legacy modesetting for the PS4 (x86_64 + i686). Installed by Containerfile.ps4."
+
+      - name: Rebuild the PS4 image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build_ps4.yml --repo "${{ github.repository }}" --ref ps4

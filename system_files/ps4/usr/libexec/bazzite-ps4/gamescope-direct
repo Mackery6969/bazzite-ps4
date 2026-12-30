@@ -1,0 +1,8 @@
+#!/usr/bin/bash
+# gamescope on the display itself, without atomic modesetting if need be.
+# gamescope-session-plus runs this through GAMESCOPE_BIN.
+
+# For game-session, to tell how long gamescope ran
+touch "/tmp/bazzite-ps4-gamescope-start-${UID}"
+
+exec /usr/bin/gamescope --backend drm "$@"
