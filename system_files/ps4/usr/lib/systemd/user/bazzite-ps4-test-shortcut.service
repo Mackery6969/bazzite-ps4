@@ -1,0 +1,11 @@
+[Unit]
+Description=Add the PS4 test app to the Steam library
+ConditionUser=1000
+ConditionPathExists=!%S/bazzite-ps4-test/shortcut-added
+
+[Service]
+ExecStart=/usr/libexec/bazzite-ps4/add-test-shortcut
+Nice=19
+
+[Install]
+WantedBy=default.target

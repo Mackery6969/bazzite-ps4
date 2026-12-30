@@ -21,7 +21,8 @@ env:
   BASE_IMAGE: ghcr.io/ublue-os/bazzite-deck:stable
 
 concurrency:
-  group: ${{ github.workflow }}
+  # Per branch, so that a test build doesn't cancel the one that gets published
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
