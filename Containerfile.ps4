@@ -113,7 +113,8 @@ RUN --mount=type=cache,dst=/var/cache \
         greenboot-healthcheck.service \
         redboot-auto-reboot.service \
         bootloader-update.service \
-        bootupd.socket; \
+        bootupd.socket \
+        cardwired.service; \
     do \
         systemctl disable "${unit}" 2>/dev/null || true; \
     done && unset -v unit && \
