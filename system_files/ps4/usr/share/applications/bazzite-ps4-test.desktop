@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bazzite PS4 Test
+Comment=Check graphics, sound, controllers, Wi-Fi and updates on this PS4
+Exec=/usr/bin/bazzite-ps4-test
+Icon=bazzite-ps4-test
+Categories=Game;Utility;
+Terminal=false

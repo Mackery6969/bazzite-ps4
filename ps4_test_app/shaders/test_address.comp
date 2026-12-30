@@ -1,0 +1,14 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430) buffer Data { uint d[]; };
+void main() {
+    Data b = Data(pc.particles);
+    uint i = gl_GlobalInvocationID.x;
+    b.d[i + 4096] = b.d[i] + 7u;       // plain load and store
+    atomicAdd(b.d[8192], 1u);          // atomic
+    b.d[(b.d[i & 15u] & 15u) + 8200u] = 5u; // address known only at run time
+}
