@@ -1,0 +1,7 @@
+# Defaults for the KWin that hosts Game Mode (see game-session), not the desktop.
+# Game Mode's own cursor hiding does not reach KWin's pointer.
+[Plugins]
+hidecursorEnabled=true
+
+[Effect-hidecursor]
+InactivityDuration=3

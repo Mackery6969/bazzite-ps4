@@ -1,0 +1,16 @@
+[Unit]
+Description=Open the Steam menu with the Windows key or a controller's home key
+
+[Service]
+ExecStart=/usr/libexec/bazzite-ps4/menu-key
+Restart=on-failure
+RestartSec=5
+# Runs as root to read keyboards and create one
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=graphical.target
