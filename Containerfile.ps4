@@ -101,6 +101,8 @@ RUN --mount=type=cache,dst=/var/cache \
     sed -i 's/runcon system_u:unconfined_r:unconfined_t:s0/env/' /usr/libexec/ogc/os-update && \
     ! grep -q 'runcon' /usr/libexec/ogc/os-update && \
     grep -q '^ *env \\$' /usr/libexec/ogc/os-update && \
+    grep -q '/usr/bin/cardwire launch' /usr/share/gamescope-session-plus/gamescope-session-plus && \
+    [ "$(/usr/bin/cardwire launch echo ok)" = ok ] && \
     grep -q '^Exec=.*startplasma-wayland' /usr/share/wayland-sessions/plasma.desktop && \
     grep -q 'GAMESCOPE_BIN' /usr/share/gamescope-session-plus/gamescope-session-plus && \
     /ctx/ps4-check-options /usr/bin/kwin_wayland no-lockscreen no-global-shortcuts no-kactivities exit-with-session && \

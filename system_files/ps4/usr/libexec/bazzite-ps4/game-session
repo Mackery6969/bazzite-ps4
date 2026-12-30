@@ -13,9 +13,12 @@ LIBEXEC=/usr/libexec/bazzite-ps4
 GAMESCOPE_SESSION="${LIBEXEC}/gamescope-session-plus"
 PLASMA_SESSION=/usr/share/wayland-sessions/plasma.desktop
 
-# Game Mode sessions in a row that ended within SHORT_SECONDS. After MAX_SHORT
-# of them, start Plasma so that a broken Game Mode is not a black screen.
+# Game Mode sessions in a row whose gamescope ran for less than SHORT_SECONDS
+# or never started. After MAX_SHORT of them, start Plasma so that a broken Game
+# Mode is not a black screen. gamescope-nested touches START_FILE: the time KWin
+# ran is no use, because the session can wait a minute before gamescope starts.
 SHORT_FILE="/tmp/bazzite-ps4-short-sessions-${UID}"
+START_FILE="/tmp/bazzite-ps4-gamescope-start-${UID}"
 SHORT_SECONDS=60
 MAX_SHORT=3
 
@@ -39,17 +42,18 @@ fi
 echo "bazzite-ps4: no atomic modesetting; running gamescope inside KWin" >&2
 
 # KWin splits this into words itself; the client name has no spaces
+rm -f "${START_FILE}"
 kwin_wayland --drm --no-lockscreen --no-global-shortcuts --no-kactivities \
     --exit-with-session "${LIBEXEC}/nested-session ${1:-ogui-steam}" &
 kwin_pid=$!
 trap 'kill "${kwin_pid}" 2>/dev/null' HUP INT TERM
-SECONDS=0
 wait "${kwin_pid}"
 ret=$?
 # A signal ends the first wait early; let KWin give the display back
 wait "${kwin_pid}" 2>/dev/null
 
-if (( SECONDS < SHORT_SECONDS )); then
+started="$(stat -c %Y "${START_FILE}" 2>/dev/null || date +%s)"
+if (( $(date +%s) - started < SHORT_SECONDS )); then
     echo "$(( short_count + 1 ))" > "${SHORT_FILE}"
 else
     rm -f "${SHORT_FILE}"

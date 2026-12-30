@@ -41,6 +41,7 @@ partition, so updates to it ship like any other change.
 | `image-name` is `bazzite-deck-ps4` | Bazzite's setup scripts remove autologin on images without `deck` in the name |
 | `bluetooth.disable_ertm=1` ships as a default kernel argument, and `tmpfiles.d` applies the setting | Bazzite's first-boot setup would otherwise add the argument and reboot out of Linux; arguments from the image never reach the PS4's kernel |
 | `runcon` removed from Bazzite's `os-update` | PS4 kernels have no SELinux, so Game Mode's update button did nothing |
+| `cardwire` replaced by a small script, `cardwired` off | it needs a kernel feature PS4 kernels don't have, and Game Mode starts Steam through it |
 | `uupd.timer` enabled | daily automatic updates, which bazzite-deck leaves off |
 | PS4 entries in `amdgpu.ids` | GPU name |
 | composefs off (`prepare-root.conf`) | PS4 kernels have no EROFS or fs-verity |
