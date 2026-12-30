@@ -908,7 +908,9 @@ def cmd_push(args: argparse.Namespace) -> int:
     target = f"{args.output_image}:{args.version}"
     summary = ["# Push to GHCR result", "```"]
 
-    digestfile = Path(tempfile.mktemp(prefix="digestfile-"))
+    fd, digest_path = tempfile.mkstemp(prefix="digestfile-")
+    os.close(fd)
+    digestfile = Path(digest_path)
     try:
         for _ in range(2):
             run(

@@ -358,7 +358,9 @@ jobs:
           chmod +rx /usr/local/bin/dgoss
 
       - name: Run goss tests
-        run: ./build.py test --ref "${{ steps.rechunk.outputs.ref }}"
+        env:
+          RECHUNK_REF: ${{ steps.rechunk.outputs.ref }}
+        run: ./build.py test --ref "${RECHUNK_REF}"
 
       - name: Login to GitHub Container Registry
         if: github.event_name != 'pull_request'
@@ -403,11 +405,13 @@ jobs:
       - name: Upload SBOM
         if: github.event_name != 'pull_request'
         id: upload-sbom
+        env:
+          SBOM: ${{ steps.generate-sbom.outputs.SBOM }}
         run: |
           ./build.py sbom-attach \
             --image "${{ steps.resolve.outputs.output_image }}" \
             --digest "${{ steps.push.outputs.digest }}" \
-            --sbom "${{ steps.generate-sbom.outputs.SBOM }}" \
+            --sbom "${SBOM}" \
             > sbom-attach.json
           sbom_digest="$(jq -er .sbom_digest sbom-attach.json)"
           echo "sbom_digest=${sbom_digest}" >> "$GITHUB_OUTPUT"
@@ -416,7 +420,8 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
-        run: ./build.py sign --ref "${{ steps.resolve.outputs.output_image }}@${{ steps.upload-sbom.outputs.sbom_digest }}"
+          SBOM_DIGEST: ${{ steps.upload-sbom.outputs.sbom_digest }}
+        run: ./build.py sign --ref "${{ steps.resolve.outputs.output_image }}@${SBOM_DIGEST}"
 
       - name: Attestation
         if: github.event_name != 'pull_request'
