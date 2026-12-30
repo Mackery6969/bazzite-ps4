@@ -1,0 +1,45 @@
+#!/usr/bin/python3 -I
+"""Exit 0 if an AMD display device supports atomic modesetting, 1 otherwise.
+
+gamescope cannot drive a display without it. PS4 kernels use amdgpu's legacy
+display code for Liverpool and Gladius, which has no atomic support.
+"""
+
+import fcntl
+import glob
+import os
+import struct
+import sys
+
+DRM_IOCTL_SET_CLIENT_CAP = 0x4010640D  # _IOW('d', 0x0d, struct drm_set_client_cap)
+DRM_CLIENT_CAP_ATOMIC = 3
+AMD_VENDOR = "0x1002"
+
+
+def is_amd(card):
+    path = f"/sys/class/drm/{os.path.basename(card)}/device/vendor"
+    try:
+        with open(path, encoding="ascii") as vendor:
+            return vendor.read().strip() == AMD_VENDOR
+    except OSError:
+        return False
+
+
+def has_atomic(card):
+    try:
+        fd = os.open(card, os.O_RDWR | os.O_CLOEXEC)
+    except OSError as err:
+        print(f"{card}: cannot open: {err}", file=sys.stderr)
+        return False
+    try:
+        fcntl.ioctl(fd, DRM_IOCTL_SET_CLIENT_CAP, struct.pack("=QQ", DRM_CLIENT_CAP_ATOMIC, 1))
+    except OSError as err:
+        print(f"{card}: no atomic modesetting: {err}", file=sys.stderr)
+        return False
+    finally:
+        os.close(fd)
+    return True
+
+
+cards = [card for card in sorted(glob.glob("/dev/dri/card[0-9]*")) if is_amd(card)]
+sys.exit(0 if any(has_atomic(card) for card in cards) else 1)

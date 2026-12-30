@@ -1,0 +1,57 @@
+#!/usr/bin/bash
+# Installed as /usr/bin/gamescope-session-plus, which every Game Mode session
+# entry runs. The original is kept next to this file.
+#
+# gamescope can only drive a display itself with atomic modesetting. The PS4's
+# HDMI output is only wired up in amdgpu's legacy display code, which has none,
+# so gamescope would exit at once and autologin would restart it forever behind
+# a black screen. KWin still supports legacy modesetting: let it own the display
+# and run the normal Game Mode session full screen inside it. Kernels that do
+# offer atomic modesetting get gamescope directly.
+
+LIBEXEC=/usr/libexec/bazzite-ps4
+GAMESCOPE_SESSION="${LIBEXEC}/gamescope-session-plus"
+PLASMA_SESSION=/usr/share/wayland-sessions/plasma.desktop
+
+# Game Mode sessions in a row that ended within SHORT_SECONDS. After MAX_SHORT
+# of them, start Plasma so that a broken Game Mode is not a black screen.
+SHORT_FILE="/tmp/bazzite-ps4-short-sessions-${UID}"
+SHORT_SECONDS=60
+MAX_SHORT=3
+
+if "${LIBEXEC}/has-atomic-kms"; then
+    exec "${GAMESCOPE_SESSION}" "$@"
+fi
+
+short_count=0
+[[ -r "${SHORT_FILE}" ]] && read -r short_count < "${SHORT_FILE}"
+[[ "${short_count}" =~ ^[0-9]+$ ]] || short_count=0
+
+if (( short_count >= MAX_SHORT )); then
+    echo "bazzite-ps4: Game Mode ended early ${short_count} times; starting Plasma" >&2
+    rm -f "${SHORT_FILE}"
+    # SDDM set these for the gamescope session
+    export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE DESKTOP_SESSION=plasma
+    read -r -a plasma < <(sed -n 's/^Exec=//p' "${PLASMA_SESSION}")
+    exec "${plasma[@]}"
+fi
+
+echo "bazzite-ps4: no atomic modesetting; running gamescope inside KWin" >&2
+
+# KWin splits this into words itself; the client name has no spaces
+kwin_wayland --drm --no-lockscreen --no-global-shortcuts --no-kactivities \
+    --exit-with-session "${LIBEXEC}/nested-session ${1:-ogui-steam}" &
+kwin_pid=$!
+trap 'kill "${kwin_pid}" 2>/dev/null' HUP INT TERM
+SECONDS=0
+wait "${kwin_pid}"
+ret=$?
+# A signal ends the first wait early; let KWin give the display back
+wait "${kwin_pid}" 2>/dev/null
+
+if (( SECONDS < SHORT_SECONDS )); then
+    echo "$(( short_count + 1 ))" > "${SHORT_FILE}"
+else
+    rm -f "${SHORT_FILE}"
+fi
+exit "${ret}"

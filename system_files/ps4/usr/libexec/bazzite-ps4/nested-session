@@ -1,0 +1,24 @@
+#!/usr/bin/bash
+# Started by KWin from game-session: run the normal Game Mode session with its
+# gamescope pointed at KWin instead of the display.
+#
+# The session is a systemd user service, so it does not inherit this
+# environment. KWin's socket goes to gamescope alone (through gamescope-nested):
+# as plain WAYLAND_DISPLAY, Steam and games would open windows on KWin directly.
+
+LIBEXEC=/usr/libexec/bazzite-ps4
+
+host_display="${WAYLAND_DISPLAY:?must be started by a Wayland compositor}"
+unset WAYLAND_DISPLAY
+
+cleanup() {
+    systemctl --user unset-environment GAMESCOPE_BIN BAZZITE_PS4_HOST_DISPLAY
+}
+trap cleanup EXIT
+
+systemctl --user unset-environment WAYLAND_DISPLAY
+systemctl --user set-environment \
+    "GAMESCOPE_BIN=${LIBEXEC}/gamescope-nested" \
+    "BAZZITE_PS4_HOST_DISPLAY=${host_display}"
+
+"${LIBEXEC}/gamescope-session-plus" "$@"

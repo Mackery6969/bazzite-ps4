@@ -37,6 +37,9 @@ partition, so updates to it ship like any other change.
 | Change | Why |
 | --- | --- |
 | Mesa rebuilt with the Liverpool/Gladius patch (x86_64 + i686), from this repo's `mesa-*` releases | radeonsi and RADV don't know the PS4 GPU otherwise |
+| Game Mode runs gamescope inside KWin when the kernel has no atomic modesetting | gamescope can't drive the PS4's HDMI output itself, which otherwise means a black screen |
+| `image-name` is `bazzite-deck-ps4` | Bazzite's setup scripts remove autologin on images without `deck` in the name |
+| `bluetooth.disable_ertm=1` ships as a default kernel argument | Bazzite's first-boot setup would otherwise add it and reboot out of Linux |
 | PS4 entries in `amdgpu.ids` | GPU name |
 | composefs off (`prepare-root.conf`) | PS4 kernels have no EROFS or fs-verity |
 | (SELinux stays configured but is inactive) | PS4 kernels are built without LSMs; keeping the policy lets bootc label files when installing from an SELinux host |
@@ -53,6 +56,23 @@ Use any PS4 kernel for your southbridge. Recommended: rmuxnet's
 [Strawberry kernels](https://gitlab.com/rmuxnet/linux/-/releases), **General**
 profile, Aeolia/Belize build. 7.1.x adds overlayfs, which Podman, Distrobox
 and Waydroid want. The RAM/VRAM split is set by the payload, not the OS.
+
+### Game Mode
+
+gamescope can only drive a display through atomic modesetting, which amdgpu
+only has in its newer display code (DC). PS4 kernels use the legacy code,
+because the driver for the PS4's DisplayPort-to-HDMI chip is only hooked up
+there. Booting with `amdgpu.dc=1` turns atomic on but loses that driver, so
+expect no picture.
+
+So at login `game-session` checks for atomic modesetting
+(`has-atomic-kms`). Without it, KWin owns the display and the normal Game Mode
+(gamescope, Steam's Deck UI, the overlay and frame limiter) runs full screen
+inside it. With it, for example on a future kernel with the HDMI chip hooked up
+to DC, gamescope drives the display itself. If Game Mode ends within a minute
+three times in a row, Plasma starts instead.
+
+Logs: `journalctl -b`, and `journalctl --user -b -u 'gamescope-session-plus@*'`.
 
 ## Install to the PS4's internal drive
 

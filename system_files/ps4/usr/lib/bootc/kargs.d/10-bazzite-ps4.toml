@@ -1,0 +1,3 @@
+# bazzite-hardware-setup stages this argument and reboots when it is missing.
+# On a PS4 that reboot leaves Linux, so ship it from the start.
+kargs = ["bluetooth.disable_ertm=1"]

@@ -1,0 +1,21 @@
+#!/usr/bin/bash
+# gamescope as a full screen client of the KWin started by game-session.
+# gamescope-session-plus runs this through GAMESCOPE_BIN. Its own options come
+# last, so a resolution set in the session config still wins.
+
+GAMESCOPE=/usr/bin/gamescope
+
+# A nested gamescope renders at 720p unless told otherwise; use the TV's
+# preferred mode, which the kernel lists first
+size=()
+for connector in /sys/class/drm/card*-*; do
+    [[ "$(cat "${connector}/status" 2>/dev/null)" == connected ]] || continue
+    read -r mode < "${connector}/modes" || continue
+    if [[ "${mode}" =~ ^([0-9]+)x([0-9]+) ]]; then
+        size=(-W "${BASH_REMATCH[1]}" -H "${BASH_REMATCH[2]}")
+        break
+    fi
+done
+
+WAYLAND_DISPLAY="${BAZZITE_PS4_HOST_DISPLAY}" \
+    exec "${GAMESCOPE}" --backend wayland --fullscreen "${size[@]}" "$@"
