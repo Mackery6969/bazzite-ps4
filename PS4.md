@@ -113,6 +113,24 @@ stock drive, so roughly 2 hours for 650 GB), writes Bazzite, renames the file
 to `bazzite-install.done` and boots. No keyboard needed. If it fails, the file
 becomes `bazzite-install.failed` and the rescue shell opens.
 
+To reach the console over the network without a keyboard, also upload
+`bazzite-network.conf` to `/user/system/boot/` (each line is optional):
+
+```
+WIFI_NAME=My network
+WIFI_PASSWORD=secret
+SSH_KEY=ssh-ed25519 AAAA...
+```
+
+Every boot copies it into the installed Bazzite. `SSH_KEY` turns on SSH for
+user `bazzite`, with key logins only. The file holds your WiFi password, so
+keep it out of this repo.
+
+To give Bazzite less space after all, upload `bazzite-shrink.conf` with a line
+such as `SIZE=500` to the same folder before Bazzite's first boot. The initramfs
+cuts `linux.img` down once and renames the file. After the first boot has grown
+the filesystem it refuses.
+
 Manual alternative: from the initramfs rescue shell run `install-bazzite.sh`,
 which asks for the size and an `erase` confirmation.
 

@@ -1,0 +1,62 @@
+# Sourced by initramfs-ps4's init (never `exit` here).
+#
+# Give space back to the PS4: when /user/system/boot/bazzite-shrink.conf exists
+# (uploaded over FTP, containing e.g. SIZE=500), cut linux.img down to that many
+# GB, then rename the file so it only runs once. Only the part of linux.img that
+# the filesystem does not use yet is removed, so this works before Bazzite's
+# first boot has grown the filesystem, and refuses afterwards.
+#
+# Sorts before 0-fsck, which then checks the result.
+
+bazzite_conf=/ps4hdd/system/boot/bazzite-shrink.conf
+bazzite_img=/ps4hdd/home/linux.img
+
+# Little-endian 32-bit number at byte $1 of linux.img
+bazzite_u32() {
+    # shellcheck disable=SC2046
+    set -- $(dd if="${bazzite_img}" bs=1 skip="$1" count=4 2>/dev/null | od -An -tu1)
+    echo $(( $1 + $2 * 256 + $3 * 65536 + $4 * 16777216 ))
+}
+
+# Prints why linux.img can't be shrunk, or nothing if it can
+bazzite_shrink_problem() {
+    case "${bazzite_gb}" in
+        ''|*[!0-9]*) echo "SIZE is not a number"; return ;;
+    esac
+    [ "${bazzite_gb}" -ge 32 ] || { echo "Bazzite needs at least 32 GB"; return; }
+    # ext4 magic, then block count and log2(block size / 1024)
+    [ "$(( $(bazzite_u32 1080) % 65536 ))" -eq 61267 ] || { echo "linux.img is not ext4"; return; }
+    bazzite_fs=$(( $(bazzite_u32 1028) * (1024 << $(bazzite_u32 1048)) ))
+    if [ "${bazzite_fs}" -le 0 ] || [ "${bazzite_fs}" -gt $(( bazzite_gb * 1073741824 )) ]; then
+        echo "the filesystem already uses more than that"
+        return
+    fi
+    [ "$(stat -c %s "${bazzite_img}")" -gt $(( bazzite_gb * 1073741824 )) ] ||
+        echo "linux.img is already that small"
+}
+
+if [ -r "${bazzite_conf}" ] && [ -f "${bazzite_img}" ]; then
+    bazzite_gb="$(tr -d '\r' < "${bazzite_conf}" | sed -n 's/^SIZE=//p' | head -n 1)"
+    bazzite_problem="$(bazzite_shrink_problem)"
+    if [ -n "${bazzite_problem}" ]; then
+        ewarn "Not shrinking linux.img: ${bazzite_problem}."
+        mv -f "${bazzite_conf}" "${bazzite_conf%.conf}.failed"
+    elif ! umount /newroot; then
+        ewarn "Not shrinking linux.img: it is busy."
+    else
+        einfo "Shrinking linux.img to ${bazzite_gb} GB ..."
+        # dd without data cuts the file off at the seek position
+        dd if=/dev/null of="${bazzite_img}" bs=1M seek=$(( bazzite_gb * 1024 )) count=0 2>/dev/null
+        if [ "$(stat -c %s "${bazzite_img}")" -eq $(( bazzite_gb * 1073741824 )) ]; then
+            mv -f "${bazzite_conf}" "${bazzite_conf%.conf}.done"
+        else
+            eerror "Shrinking linux.img failed."
+            mv -f "${bazzite_conf}" "${bazzite_conf%.conf}.failed"
+        fi
+        sync
+        mount "${bazzite_img}" /newroot || { eerror "Could not mount linux.img again."; rescueshell; }
+    fi
+    unset bazzite_gb bazzite_problem
+fi
+unset bazzite_conf bazzite_img
+unset -f bazzite_u32 bazzite_shrink_problem
